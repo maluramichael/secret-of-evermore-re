@@ -16,8 +16,8 @@ same bytes at file `0x0C9C22`.
 |---|---|---|---|---|
 | Dispatcher opcode 0 | raw block copy | `$8C9C46` | not needed | verified (decompiler) |
 | Dispatcher opcode 3, LZSS | map arrangement, map record data, graphics blobs in banks `$C6`/`$C7` | `$8C9C5E` | `soe/mapbake.py::decompress_lzss` | verified byte-exact |
-| Dispatcher opcode 7, 2D word LZ | per-cell record pointer table of a map | `$8C9EFA` | `soe/mapbake.py::_Op7`, `pointer_table_from_rom` | byte-exact on maps 16 and 97, see open points |
-| 16-mode tile codec | 16x16 BG tile graphics blocks (4bpp) | not located | `soe/lz.py::decompress` | byte-exact against VRAM (known plaintext) |
+| Dispatcher opcode 7, 2D word LZ | per-cell record pointer table of a map | `$8C9EFA` | `soe/mapbake.py::_Op7`, `pointer_table_from_rom` | byte-exact on maps 1, 16, 56 and 97; needs the start counter from Section 4 (maps.md) |
+| 16-mode tile codec | 16x16 BG tile graphics blocks (4bpp), pointer table `$EF0000` (Europe) | not located | `soe/lz.py::decompress` | byte-exact against VRAM (known plaintext) |
 | Zero-word sprite codec | 8x8 and 16x16 sprite graphics blocks | inside `$8096FD` and `$80A4B4` | `soe/lz.py::decompress_sprite` | verified (decoded frames match emulator OAM/VRAM pixel for pixel) |
 | Text dictionary codec | dialogue and story text | see [text.md](text.md) | `soe/dialogue.py` | see [text.md](text.md) |
 
@@ -225,9 +225,11 @@ Verification: the Python port reproduces the `$7F0000` WRAM dumps byte-exact for
 (360 cells) and map 97 (2256 cells, including the wide path), with all parameters taken
 from the ROM header.
 
-Open: on map 24 the port diverges from word 298 on (an unexplained jump of the
-new-word generator from `0x0B70` to `0x0EC0`, 106 records skipped without being
-emitted). The cause is not known.
+Start counter: the new-word generator starts at `fc4`, the number of cuttable-grass sources (the
+first byte of the room's Section 4, `$0FC4`), not at 0: `$0C = BASE + 8 * fc4`, `$0E = fc4`, and the
+index width `$14` starts at the bit length of `fc4` (r-bin `markov.ts`). The earlier "divergence on map
+24 from word 298" was this counter; with it, map 56 matches the dump byte for byte and map 24 differs
+only in four cells an object stamps at runtime. `soe/room.py` passes it.
 
 ## 16-mode tile codec (BG tile graphics)
 

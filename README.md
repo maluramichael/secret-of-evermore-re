@@ -16,7 +16,7 @@ you supply and is ignored by git.
 |---|---|---|
 | ROM layout, regions, data tables | verified for Europe | [rom.md](docs/rom.md) |
 | Compression (LZSS, record pointer codec, 16-mode tile codec, sprite codec) | verified against emulator dumps | [compression.md](docs/compression.md) |
-| Maps: loader, header, arrangement, per-cell records, BG1/BG2, collision, palettes | all 127 maps render via the emulator path; pure ROM decode verified on sample maps | [maps.md](docs/maps.md) |
+| Maps: loader, header, graphics list, grid, stamps, BG1/BG2, collision, palettes | all 127 maps render via the emulator path; pure ROM decode of every room (`soe/room.py`), byte-exact against dumps on maps 1, 16, 24, 56, 97 | [maps.md](docs/maps.md) |
 | Sprites: animation VM, metasprites, OAM, the player character | walk/run/attack frames rebuilt from ROM, pixel-checked against OAM captures | [sprites.md](docs/sprites.md) |
 | Text: fonts, item/menu text, story dialogue codec | verified | [text.md](docs/text.md) |
 | Event script VM | instruction lengths match a reference dumper on all 61018 instructions; some opcode semantics open | [scripts.md](docs/scripts.md) |

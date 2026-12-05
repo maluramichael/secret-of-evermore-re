@@ -374,13 +374,45 @@ Mesen2 memory callbacks do not fire on these I/O registers; observe DMA with exe
 callbacks on the routines and read their DP arguments (see
 [emulator-techniques.md](emulator-techniques.md)).
 
+## Pure ROM decode of a room (Europe)
+
+`soe/room.py` decodes a room completely from the ROM, without the emulator. It follows the room
+format that r-bin documented for the US ROM in
+[everscript-vscode](https://github.com/r-bin/everscript-vscode) (`docs/map-format/room-reference.md`,
+branch `develop`, MIT), checked here against the Europe ROM:
+
+```
+header (13) | step-on triggers [len:2] | B triggers [len:2] | palette families [n:1] n x 2
+| palette cycles [n:1] n x 3 | Block 1 graphics list [len:2][sub:1][size:2]
+| Section 2 animated tiles [n:1][len:2] | Section 3 objects [n:1] n x 2
+| Block 2 grid [len:2][07][w*h*2] | Section 4 cuttable grass [len:2] | Block 3 stamps [len:2][sub:1][size:2]
+```
+
+- **Block 1** is the room's graphics list: 16-bit deltas whose prefix sum gives graphic ids (the
+  "id list" and the `$7FC300` deltas above). Slot `k` holds graphic `k`, followed by frame 0 of each
+  animation channel. Slot to CHR: `(slot / 8) * 0x20 + (slot % 8) * 2`, char base VRAM `$4000`.
+- **Tile graphics table**, Europe: `$EF0000` (file `0x2F0000`), 3 bytes per graphic, 6708 entries
+  (US: `$EE0000`, 6688). Found through the readers at `$8CCC4B`, `$90A165` and `$90A235`, which
+  are the same code as the US readers with `$EF` in the operand. Each entry points to a block in the
+  16-mode tile codec.
+- **BG palettes**: the family list gives the palette ids; BG palettes 1 to 7 are the first seven.
+  Europe base `$9D:C323` (file `0x1DC323`), 32 bytes per family (US `$9C:C322`); loader at `$90D070`
+  (`ASL` x5, `ADC #$C323`, bank `#$9D`). The "224-byte blocks" above were seven consecutive families.
+- **Block 3** holds the stamps as three planar slices of N words each: BG1 word, BG2 word, collision
+  word. The loader interleaves them into the 8-byte records at `$7F0000 + w*h*2 + 8*k`.
+- **Block 2** (opcode 7) starts its new-stamp counter at the number of cuttable-grass sources, the
+  first byte of Section 4 (`$0FC4`, r-bin `markov.ts`). With 0 instead, rooms with grass diverge:
+  this was the "map 24 divergence". The four remaining differences on map 24 are cells an object
+  stamps at runtime.
+
+Verified against Mesen2 dumps of the game's own loader: maps 16 and 56 match in grid, all stamps, all
+seven palette rows and all CHR tiles of the graphics slots; maps 1, 24 and 97 match except for
+palette cycles, animated tiles and object stamps that change at runtime. All 127 rooms parse.
+
 ## Open points
 
-- Record assembly: how the third blob becomes the final interleaved 8-byte records.
-- Opcode 7 divergence on map 24.
-- Role of `$7FC300` and of the id list at the start of the blob.
-- Tile graphics: Europe index-to-offset table and the in-game decode routine.
-- BG palette selector (map id to bank-`0x1D` block).
+- Byte-exact comparison of all 127 rooms against emulator dumps (5 checked so far).
+- The in-game routine of the 16-mode tile codec.
 - Header bytes `+0x00`, `+0x01`, `+0x08` to `+0x0C`.
 - Collision values `0x1-0xE` and the upper bits of record word 2.
 - The dynamic OBJ priority change behind the walk-behind effect.
