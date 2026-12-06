@@ -15,3 +15,4 @@ conventions.
 - [emulator-techniques.md](emulator-techniques.md): extracting assets by running the real game in Mesen2 (map loader hijack, memory dumps, animation capture, SPC rip, tracing).
 - [methodology.md](methodology.md): how the formats were found, corrected assumptions, verification practice.
 - [labels.md](labels.md): named routines and data labels.
+- [combat.md](combat.md): the first fight (German): hit and damage rules, bazooka, enemy AI, HUD, sound, build packages.
