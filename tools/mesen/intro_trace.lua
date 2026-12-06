@@ -7,7 +7,7 @@
 --               "<frame> <tick> k=v ..." (hex): g = runner guard $1438 (non-zero inside a text, the runner is
 --               skipped), m = map $0ADB, b = INIDISP shadow $0106, fd = fade request $0B83, tx/ty/sp = camera
 --               target and speed $242B/$242D/$242F, bf/c1 = camera $BF/$C1, cx/cy = view $59/$5B, fr = $0F3A,
---               so = song $0E4D, fl = flag bytes $22E9-$2300, vb = words $2834-$2873, tw = text window struct
+--               so = song $0E4D, sh = screen shake on $C3 (SCREEN_SHAKE $8D), fl = flag bytes $22E9-$2300, vb = words $2834-$2873, tw = text window struct
 --               $034D-$0378, list = slot list (slot:pc/state/arg32/parent/entity), ent = entity chain from $3DDF
 --               (next at +$5E): addr:x/y/+$3C/+$06-+$0B/+$10/+$12/+$22.
 --   ops.txt     one line per script opcode dispatched ($8CD48B): "<frame> <tick> <pc> <op> <slot>".
@@ -42,9 +42,10 @@ end, emu.eventType.endFrame)
 emu.addMemoryCallback(function()
   if frame < FIRST then return end
   local s = string.format(
-    "%d %04X%04X g=%04X m=%04X b=%02X fd=%04X tx=%04X ty=%04X sp=%04X bf=%04X c1=%04X cx=%04X cy=%04X fr=%04X so=%04X",
+    "%d %04X%04X g=%04X m=%04X b=%02X fd=%04X tx=%04X ty=%04X sp=%04X bf=%04X c1=%04X cx=%04X cy=%04X fr=%04X so=%04X"
+    .. " sh=%04X",
     frame, w16(0x0B1B), w16(0x0B19), w16(0x1438), w16(0x0ADB), b8(0x0106), w16(0x0B83), w16(0x242B), w16(0x242D),
-    w16(0x242F), w16(0xBF), w16(0xC1), w16(0x59), w16(0x5B), w16(0x0F3A), w16(0x0E4D))
+    w16(0x242F), w16(0xBF), w16(0xC1), w16(0x59), w16(0x5B), w16(0x0F3A), w16(0x0E4D), w16(0xC3))
   local list, i = {}, 0
   while i < 40 do
     local sl = w16(0x2F28 + 2 * i)
