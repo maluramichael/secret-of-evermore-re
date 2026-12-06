@@ -405,6 +405,38 @@ alone cannot reproduce it (title.md, "Lightning and random numbers").
 | `$83` UPD_LAYERS | `$8CE648` | TM/TS/CGADSUB/CGWSEL from `$0F82-$0F85`; `$0B29` = flag `$497` |
 | `$2A`, `$43`, `$78`, `$97`, `$9B`, `$B5`, `$BA`, `$C0` | | entities, colour fade (`$97`), lightning (`$B5`); all continue (carry set) in the title script |
 
+### Opcodes of the intro (maps 49, 2, 50)
+
+Traced for re-evermore's intro scene (engine/scene/intro, engine/script; trace tools/mesen/intro_trace.lua). "Waits"
+means the handler itself runs frames (frame wait `$80858C`, screen off `$8085D8` = wait, `$0106 = $8F`, wait) or
+main-loop passes (`$8EE3EF` with the runner locked by `$1438`); the slot resumes after the opcode.
+
+| Op | Handler | Effect |
+|---|---|---|
+| `$20` TELEPORT_BOTH | `$8CDFD9` | boy and dog (`$0F44`/`$0F46` holders) to x*8, y*8 (`$8FB3E5`) |
+| `$22` CHANGE_MAP | `$8CDF5A` | x, y (tiles), map word: runner restarts the list (`$80 = $FFFE`, `$83 = 0`); screen off; all slots freed (`$8CD2CE`); `$0ADB` = map; loader `$908E95`; figures reset (`$8FB33F`), boy and dog to x*8, y*8; map script (`$8CD27E`). The loader ends mid-frame and the rest of that pass runs past the next NMI |
+| `$26` | `$8CE007` | see above; screen off first only if not already forced blank |
+| `$2A` | `$8CDF50` | expr = figure: control block `+$6A` freed (`$8F98AF`), `+$10` bit 5 set (`$8FCD0D`) |
+| `$2B` | `$8CDEFA` | expr = figure: motion `+$6C` stopped (`$8FA893`: a slot waiting on it gets `$3C1A` ORed into its `+$09`, block freed, `+$14` bit 11 off), `+$10 &= $DFDE`, `+$12 &= $FCFF`, `+$78 = 0`; boy or dog with `+$98 >= 0`: follow block reset (`$8F98E8`, `$8FA6D4`) |
+| `$30`/`$31` SFX | `$8CDA90` | APU command `$30` with `$243B` (then 0), then if the word at `$8C8700` + byte is not negative: `$0E51` = its low byte, APU command `$04` with it (`$8C8662`) |
+| `$33` MUSIC | `$8CDABF` | APU commands `$1A`, `$2A` (`$A0`), `$2C`, then the song upload `$8C85E7` (song = word at `$8C87E0` + byte, `$0E4D` = song + 1) with NMI off; waits for the upload |
+| `$3F` SET_NPC_SCRIPT | `$8CE161` | expr, word1, word2. expr >= `$2000` (figure): `+$68` = word1, `+$66` = word2, with word1 bit 10 a script for the figure starts at once (`$8CD232`). Else NPC n: `$0EA4[n-1]` = word1, `$0EAE[n-1]` = word2 or `$FFFF` when word1 is 0 |
+| `$42` TP_ENT_BYTE | `$8CE3EF` | expr = figure, x and y bytes (tiles): as `$43` with x*8, y*8 |
+| `$43` TP_ENT_SUB | `$8CE40E` | figure, x, y (exprs): nothing if `+$10` bit 3; else placed (`$8FC266`, or with `$23DB >= 0` that level and `$8FC279`), `$23DB = $FFFF` |
+| `$47` MSGBOX | `$8CDC79` | window byte (struct `$034D` + n*`$2C`), column, row, width, height: `$0B2B` bit 15, struct fields; clears the window tiles (`$8CB2F2`, waits one frame per full `$800` bytes of width*height*16) and builds it (`$8CB051`) |
+| `$51` SHOW_TEXT | `$8CDDF3` | word / 3 = text id; the text engine `$8CA198` runs inside the opcode, one main-loop pass per pause (`$80 nn tt`: ((tt<<8 or nn)>>1) and `$3FFF` passes) and per second glyph in slow mode (`$96`) |
+| `$55` CLEAR_TEXT | `$8CDD71` | `$8CB1AC`: waits one frame, `$0B2B &= $7FFF`, struct `+$2A` = 0, window and border on BG3 set to `$03FF` |
+| `$58`/`$59` | `$8CE088`/`$8CE075` | volume step `$9B` = `$10`/`$F0`, then one step of `$8C89B7` (also called once per pass): `$9A += $9B`, APU command `$28` with `$9A`; at the top `$FF` and stop; at the bottom APU commands `$1A`, `$1C` (`$8000`), then `$9A` = the APU counter and command `$28` with `$1C` in the high byte |
+| `$74`-`$77` | `$8CE2E0`-`$8CE302` | expr = figure: `+$22` = 0 (`$74`), 8 (`$75`), `$0C` (`$76`), 4 (`$77`) |
+| `$80` UNHIDE_TEXT | `$8CE604` | `$0B2B &= $7FFF`; if a message count remains, `$8CC92B` rebuilds the message window |
+| `$82` | `$8CE610` | TM/TS/CGADSUB/CGWSEL from `$235B-$235E`; `$0B29` as `$83` |
+| `$91` | `$8CE051` | like `$26`, then brightness = expr and 15 at once |
+| `$97` | `$8CE8B2` | colour fade: r, g, b add, factor, target colour, first, count (exprs). From the palette buffer `$7E6187` per channel (c*(256-f)+t*f)>>8 (factor 0: copy, >= 256: target, `$90D36F`), then the adds clamped to 0-31 (blue checks only the sign: overflow past `$7FFF` gives 0), into CGRAM (`$8085FA`). A mixed colour costs about 2.4 scanlines, a copied one about 1 (tools/mesen/intro_cost_watch.lua) |
+| `$A3` CALL_SUB | `$8CD789` | entry byte*3 of the table at `$938000` + [`$938008`] + [`$938000`]: subscript replacing the caller in the list |
+| `$A9` | `$8CEAEB` | expr = figure, expr = value: 0-`$0E` facing `+$22`, else set or clear bits in `+$10`/`+$12`/`+$14` (table `$8CEAF9`) |
+| `$BA` LOAD_NPC_B | `$8CE0DA` | type, x, y bytes: figure from the free list `$3DE3` (record from `$8EB55A` + 2*type), in front of the used list `$3DE1` and draw chain `$3DDF`, at x*8, y*8, `$0341` = figure |
+| `$C0` | `$8CDF0E` | `$2A` for boy and dog |
+
 Fade step (`$8EE5AE`): the low byte of `$0B83` is capped at `$0B8B`; while bit 15 of `$0B83` is set and
 `$0106` bit 7 is clear, `$0106` moves one step toward the target per pass; at the target `$0B83` = 0.
 
