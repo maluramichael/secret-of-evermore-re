@@ -1,162 +1,97 @@
 """Story dialogue (compressed text) -> JSON/TXT.
 
-This module ports the **text decompressor** of Secret of Evermore to Python.
-It is documented so that the codec can be rebuilt from code and comments alone.
-It also records the reverse-engineering history for the Europe ROM (what was
-found, HOW, and which dead ends were discarded and why), so nobody has to walk
-the same path again. See also ``docs/text.md``.
-
-Status: the **format** is verified (source below). The **Europe offsets** of
-the codec tables and of the text pointer table could NOT be determined
-reliably: the Europe ROM restructured the text engine compared to the US
-version, it did not merely move it. `extract()` therefore only decodes if the
-configured offsets pass a hard verification (known SoE sentences); otherwise
-it writes a diagnostic report instead of garbage. For the US ROM the offsets
-are known and the decoder produces real sentences, which shows the algorithm
-is correct.
+Secret of Evermore keeps its story text behind a pointer table and a
+decompressor. The US and the Europe ROM use DIFFERENT codecs. Both are ported
+here; see ``docs/text.md`` for the full description with the routine addresses.
 
 ===============================================================================
-1. THE FORMAT (verified)
+1. EUROPE (primary target, verified against the game's own code)
+===============================================================================
+Found by reading the code, not by searching for data: the US routine that turns
+a text id into a string pointer (``$8CCCF5``: ``LDA #$0091 / STA $28 /
+LDY #$D000 / LDA [$26],Y / AND #$7FFF ...``) has a byte-identical Europe twin at
+``$8CD0B8`` (and ``$8CD0F6``) with only the operands changed:
+``LDA #$0092 / LDY #$8000``. Its decompressor (``$8CD147``) is a different
+algorithm from the US one.
+
+Pointer table: ``$92:8000`` (file ``0x128000``), 3080 entries of 3 bytes; it
+ends where the follower table starts (``(0x12A418 - 0x128000) / 3 = 3080``).
+Event scripts give the text id as a byte offset into this table (``id =
+word / 3``). For an entry ``[b0 b1 b2]``:
+
+    addr  = b0 | (b1 & 0x7F) << 8                 (16-bit, bit 15 dropped)
+    bank  = 0xC0 + ((b2 << 1 | b1 >> 7) & 0xFF)
+    compressed = b2 & 0x80
+    file offset = (bank & 0x3F) << 16 | addr
+
+Uncompressed entries are read in place up to ``0x00``. Compressed entries are
+expanded into WRAM (``$7F:D81E`` for ``$8CD0B8``, a ring of ``0x50``-byte slots
+at ``$7F:DC1E`` for ``$8CD0F6``).
+
+Decompressor ``$8CD147``: an order-1 context model with 4-bit codes.
+``follow = $92:A418`` (file ``0x12A418``) holds 14 bytes per previous output
+byte ``prev`` (256 x 14 = 3584 bytes). ``prev`` starts at 0. The input is read
+as nibbles, LOW nibble of each byte first, then the HIGH nibble:
+
+    nibble 1..13  emit follow[14*prev + nibble]
+    nibble 14     emit follow[14*prev + 0]                 (once)
+    nibble 15     emit follow[14*prev + 0], then again with the new prev
+    nibble 0      literal byte:
+                  - if it was a HIGH nibble: the next whole input byte
+                  - if it was a LOW nibble: (high nibble of this byte) |
+                    (low nibble of the next byte) << 4; decoding then goes on
+                    with the high nibble of that next byte
+    every emitted byte becomes the new prev
+
+Decoding stops after emitting ``0x00`` from the follower table or from a
+byte-aligned literal. A split (low-nibble) literal is written without the zero
+check, so the WRAM buffer can contain ``0x00`` followed by more bytes; the text
+renderer stops at the first ``0x00`` anyway. ``EuropeText.raw`` returns exactly
+the bytes the game writes, including that terminator.
+
+Stage B, the expanded bytes (text renderer ``$8CA198`` -> ``$8CA761``):
+
+    0x00        end                    0x09  tab (stops from $7E:2000)
+    0x0A        line break             0x20  space (width from the window)
+    0x21-0x7F   glyph (code - 0x20)    0xC0-0xF3  glyph (code - 0x59), accents
+    0x80 nn tt  pause: ((tt << 8 | nn) >> 1) & 0x3FFF frames ($8CA5D1), a button ends it
+                early; tt is 0x80 in most texts, 0x81 or 0x82 for longer pauses (73 texts)
+    0x81 / 0x82 boy / dog name ($7E:2210 / $7E:2234)
+    0x83 / 0x84 literal "player 3" / "player 4"
+    0x85        wait for a button, then go on in the same box ($8CA605)
+    0x86        wait for a button, then clear the box ($8CA66A)
+    0x87        clear the box without waiting ($8CA6B5)
+    0x8A / 0x8B choice option marker   0x8E / 0x8F  shadow on / off
+    0x90 / 0x91 bold on / off          0x92 / 0x93 / 0x94  center / left / right
+    0x96 / 0x97 slow / fast typing     0x98 / 0x99  inverted on / off
+    0xA1-0xA8   insert value n from the table at $7E:2535
+    0x88 / 0x89 / 0x95  restart the word measurement without advancing (would hang; unused)
+
+``CONTROL_TOKENS`` gives the readable form used in dialogue.json/txt. The names
+are ours, taken from what the handler does; the r-bin/everscript compiler (MIT,
+github.com/r-bin/everscript, US ROM) uses the same byte values for BOY, DOG,
+P3, P4, LF, END, PAUSE (80 xx 80), PAGE (0x87), CHOICE (0x8B), CHOICE_RIGHT (0x8A),
+BOLD/UNBOLD, CENTER/LEFT/RIGHT, SLOW (0x96), UNSLOW (0x97), INVERTED (0x98).
+
+===============================================================================
+2. USA (kept for comparison)
 ===============================================================================
 Source: SecretOfEverhack (github.com/Gemini-Loboto3/SecretOfEverhack),
-`source/common/Encoding.cpp` (functions `BuildDictionaries`, `ExpandString`,
-`DecodeString`) plus `hack/dec.s` (the 65816 disassembly of the original
-decompressor `Message_parse`). Both describe exactly the same codec.
+``source/common/Encoding.cpp`` and ``hack/dec.s`` (the original decompressor
+``Message_parse``), cross-checked in the US ROM at ``$8CCD84``.
 
-A story string is a sequence of tokens (bytes). Decoding runs in TWO stages:
+Pointer table ``$91:D000`` (file ``0x11D000``), 3002 entries, same 3-byte
+pointer format. Tokens: ``$00-$3F`` character via ``tbl_eng`` (0 ends),
+``$40-$7F`` literal copy of ``code & 0x3F`` bytes, ``$80-$BF`` digram
+``dte[code-0x80]``, ``$C0 xx`` word ``dic1[xx]``, ``$C1-$FF`` word
+``dic2[code-0xC1]`` (pointer slot 0 of dic2 is skipped). Table offsets in
+``US_OFFSETS``. None of these tables exists in the Europe ROM (no 8-byte run of
+any of them matches), which is why every earlier attempt to find "the Europe
+tables" failed: the Europe text was recompressed with the nibble codec above.
 
-  Stage A - ExpandString: tokens -> byte stream (ASCII + control bytes)
-  Stage B - DecodeString: byte stream -> readable text (control bytes -> tokens
-            such as {BR}, {END}, {NAME} ...)
-
-Stage A, token ranges (the key point of the codec):
-
-  $00-$3F  Single character via the "scatter"/font table `tbl_eng[code]`.
-           tbl_eng is a 64-byte permutation of the most frequent characters
-           (frequency scatter), NOT identical to ASCII. The value 0 in this
-           table is the STRING TERMINATOR: as soon as tbl_eng[code]==0 would
-           be written, the string ends.
-           Output: 1 byte.
-
-  $40-$7F  Literal copy. size = code & 0x3F. Copy the next `size` RAW bytes
-           unchanged into the output stream (for proper names, numbers,
-           anything not covered by the codec).
-           Output: `size` bytes. Consumes `size` following bytes.
-           (dec.s does the same via @@negup: LSR/AND #$3F/loop.)
-
-  $80-$BF  DTE (digram table encoding). Emits TWO characters from the
-           dictionary of the most frequent letter pairs:
-           dte[code-0x80] = (byte0, byte1).
-           Output: 2 bytes.
-
-  $C0 XX   Dictionary #1 (16-bit). The FOLLOWING byte XX (0..255) indexes the
-           large dictionary: emit the null-terminated string dic1[XX].
-           Output: variable. Consumes 1 following byte.
-
-  $C1-$FF  Dictionary #2 (8-bit). code-0xC1 (0..62) indexes the small
-           dictionary: emit dic2[code-0xC1].
-           Output: variable.
-
-Stage B, DecodeString interprets the expanded byte stream:
-  < 0x80   normal character (ASCII). Special cases in the ORIGINAL:
-           0x00 -> {END} (terminator), '\n'(0x0A) -> line break {BR},
-           '_'(0x5F) -> ellipsis, 0x0B -> {VTAB}, '<' -> guillemet, '>' -> ".
-  >= 0x80  control code. Known (from Encoding.cpp):
-           0x80 = start of an <S ...> block (raw bytes up to 0x80/0x81/0x82),
-           0x81={NAME:Boy} 0x82={NAME:Dog} 0x83={Player3} 0x84={Player4}
-           0x8B={CHOICE} 0xA1={COUNT} 0xA2={ITEM}. Everything else -> {$XX}.
-
-How the two dictionaries are BUILT (BuildDictionaries):
-  - dic2: 63 entries (indices 1..63). Offset table `dic2_ptr` (u16 per
-    entry), data base `dic2_data`. dic2[i-1] = C string at
-    dic2_data + u16(dic2_ptr + i*2).  (The loop starts at i=1; therefore
-    token $C1 -> dic2[0] -> ptr slot 1.)
-  - dic1: 256 entries (indices 0..255). Offset table `dic1_ptr` (u16),
-    data base `dic1_data`. dic1[i] = C string at dic1_data + u16(dic1_ptr+i*2).
-  The dictionary strings are stored as PLAIN ASCII in the ROM (they end up
-  unchanged in the expanded stream, which stage B then reads as characters).
-
-The text pointer table (US: `DumpText`, rom[0x11d000], 3002 entries of 3
-bytes). Per entry [b0,b1,b2]:
-  p    = (u16le(b0,b1) & 0x7fff) | ((u16le(b1,b2) & 0x7f80) << 9)
-       = b0 | (b1&0x7f)<<8 | (b1&0x80)<<9 | (b2&0x7f)<<17   (bit 15 is dropped)
-  compressed flag = b2 & 0x80  -> set: DecodeString; otherwise: plain ASCII
-  In the US ROM, p is an ABSOLUTE file offset: DecodeString(&rom[p]).
-
-===============================================================================
-2. OFFSETS
-===============================================================================
-US/NTSC (byte-exact from Encoding.cpp::BuildDictionaries + somext.cpp,
-verified - the reference decoder produces real US dialogue with them):
-
-  ptr_table  0x11D000   (3002 entries of 3 bytes)
-  dte        0x11F32E   (64 pairs = 128 bytes)
-  tbl_eng    0x11F3AE   (64-byte scatter)
-  dic2_ptr   0x11F3EC   (u16 offsets)
-  dic1_ptr   0x11F46C   (u16 offsets, 256)
-  dic2_data  0x11F66C   (ASCII words)
-  dic1_data  0x11F7D5   (ASCII words)
-
-In the US ROM these six codec tables are contiguous in bank $91
-(file 0x11F32E..~0x11F8xx). Relative layout:
-  dte+0x00, tbl_eng+0x80, dic2_ptr+0xBE, dic1_ptr+0x13E, dic2_data+0x33E,
-  dic1_data+0x4A7.
-
-EUROPE: NOT determined. The US offsets yield graphics data in the Europe ROM
-(at 0x11F3AE/0x11D000 the EU ROM holds tile material, no codec/pointers).
-The Europe data tables are shifted non-uniformly relative to US (weapons
-+0x640, ingredients +0xA666, font +1), so a simple shift does not work. What
-the search found (everything documented below) was NOT enough for a verified
-decode:
-
-  EU_PTR_CANDIDATE   = 0x128000
-    3-byte table, ~3080 entries whose p values rise monotonically 0..0x30BDF
-    (signature of a pointer table). BUT: the targets decode, whether treated
-    as relative (base 0x12A418, directly behind the table) or as an
-    absolute/HiROM offset, to binary/script data, NOT to text. A language
-    model attack (quadgram hill climb, alignment against the known US
-    sentences) did not converge. -> REJECTED as a text table (most likely
-    map/event script pointers, see soe/script.py).
-
-  EU_DICT_WORDS_AT   = 0x16140..0x16660
-    The ONLY area outside the plain ASCII block (0x50700-0x52260, see
-    text.py) and the map names (0x2D8000) that contains real dialogue
-    vocabulary in clear text: short common words such as "and ", "for ",
-    "of ", "our " and similar. The words are duplicated in pairs and sit
-    between script binary data, which looks strongly like embedded event
-    script and not like a clean dictionary table. Very likely either part of
-    the codec (dic1/dic2 data) OR inline text in the event script, but not
-    usable without the matching tbl_eng/dte/ptr tables.
-
-===============================================================================
-3. REJECTED DEAD ENDS (so nobody repeats them)
-===============================================================================
-  - US offsets applied directly to the EU ROM: graphics at 0x11F3AE, tbl_eng
-    comes out as garbage. -> the EU codec is relocated.
-  - Fixed shift US->EU: the known data shifts are non-uniform (bank
-    dependent), so they do not transfer to the codec.
-  - "efuatly" region at 0x12A950: looked like a scatter table/dictionary,
-    but is part of the 0x128000 target region (binary). Not a codec.
-  - Clear-text search for dictionary words ("about", "across", "and\\0"):
-    found almost nothing -> story dialogue is NOT stored as plain ASCII in
-    the ROM (confirmed: it is compressed). "the"/"you" appear only ~20 times,
-    all in the plain block/the maps - there is no large plain text zone.
-  - Disassembly of the routine at US file 0xCCDF8 (US location of
-    Message_parse): in EU that address holds GRAPHICS code (writes VRAM
-    $2118) - the text routine is elsewhere in EU and direct-page driven
-    (table addresses set at run time), so it cannot be read statically from
-    immediates.
-  - Index alignment EU entry i == US entry i: does NOT hold (EU entries
-    1..11 are empty, US 1..11 have text) - EU order/set differs.
-
-Whoever wants to find the Europe offsets has two promising paths:
-  (a) Place a US ROM alongside and search the EU ROM for the codec block
-      (US 0x11F32E, ~1.7 KB of English tables) as a byte pattern - the
-      tables are language-identical and should be largely identical.
-  (b) Trace the EU text routine dynamically (emulator breakpoint on the
-      tbl_eng read access) and read the base addresses from the DP pointers.
-Once the six offsets + the pointer table are known, the decoder below works
-unchanged: just fill `EUROPE_OFFSETS`.
+The US and Europe text ids do NOT line up (Europe has 3080 entries and a
+different order), so a Europe script must never be resolved against the US
+table.
 """
 from __future__ import annotations
 import json
@@ -165,21 +100,172 @@ from pathlib import Path
 
 from .rom import Rom
 
-# --- Control code -> readable token (stage B) --------------------------------
-# From Encoding.cpp::DecodeString. Anything not listed is shown as {$XX}.
-CONTROL_TOKENS = {
-    0x81: "{NAME:Boy}",
-    0x82: "{NAME:Dog}",
-    0x83: "{Player3}",
-    0x84: "{Player4}",
-    0x8B: "{CHOICE}",
-    0xA1: "{COUNT}",
-    0xA2: "{ITEM}",
-}
+# =============================================================================
+# Europe
+# =============================================================================
+EU_PTR_TABLE = 0x128000        # $92:8000, read by $8CD0B8 / $8CD0F6
+EU_PTR_COUNT = 3080            # ends at the follower table
+EU_FOLLOW = 0x12A418           # $92:A418, read by $8CD147 (14 bytes per prev byte)
+EU_FOLLOW_STRIDE = 14
+EU_LIMIT = 0x50 * 64           # guard against broken pointers, far above the longest text
 
-# --- Offset sets per region --------------------------------------------------
-# US: verified. EUROPE: unknown (see module docstring). A None field means
-# "not determined" -> extract() switches to diagnostic mode.
+# Glyphs that are not plain ASCII (font 0 at $C4:0000, see soe/fonts.py).
+GLYPH_TEXT = {
+    0x5E: "→", 0x5F: "…", 0x60: "‘", 0x7B: "“", 0x7D: "”", 0x7E: "{OK}", 0x7F: "←",
+}
+_ACCENTS = "¡¿ªº«»ß☺ÀÁÂÄÈÉÊËÌÍÎÏÇçÑñÒÓÔÖÙÚÛÜàáâäèéêëìíîïòóôöùúûü"   # 0xC0..0xF3
+for _i, _ch in enumerate(_ACCENTS):
+    GLYPH_TEXT[0xC0 + _i] = _ch
+
+# Control bytes (stage B), readable form. Names describe the handler in $8CA198/$8CA761.
+CONTROL_TOKENS = {
+    0x00: "{END}", 0x09: "{TAB}", 0x0A: "{BR}",
+    0x81: "{NAME:Boy}", 0x82: "{NAME:Dog}", 0x83: "{NAME:Player3}", 0x84: "{NAME:Player4}",
+    0x85: "{WAIT}", 0x86: "{PAGE}", 0x87: "{CLEAR}",
+    0x8A: "{CHOICE2}", 0x8B: "{CHOICE}",
+    0x8E: "{SHADOW}", 0x8F: "{NOSHADOW}", 0x90: "{BOLD}", 0x91: "{UNBOLD}",
+    0x92: "{CENTER}", 0x93: "{LEFT}", 0x94: "{RIGHT}",
+    0x96: "{SLOW}", 0x97: "{FAST}", 0x98: "{INVERT}", 0x99: "{UNINVERT}",
+}
+for _n in range(1, 9):
+    CONTROL_TOKENS[0xA0 + _n] = f"{{VALUE:{_n}}}"
+
+
+def eu_pointer(data: bytes, index: int) -> tuple[int, bool]:
+    """Text id -> (file offset, compressed?), as $8CD0B8 computes it."""
+    o = EU_PTR_TABLE + 3 * index
+    b0, b1, b2 = data[o], data[o + 1], data[o + 2]
+    addr = (b0 | b1 << 8) & 0x7FFF
+    bank = (0xC0 + ((b2 << 1 | b1 >> 7) & 0xFF)) & 0xFF
+    return (bank & 0x3F) << 16 | addr, bool(b2 & 0x80)
+
+
+def eu_expand(data: bytes, start: int) -> bytes:
+    """Decompressor $8CD147: nibble stream at file offset `start` -> bytes incl. the final 0x00."""
+    out = bytearray()
+    prev = 0
+    o = start
+    cur = data[o]
+    high = False                  # False: the nibble just taken was the low one
+    nib = cur & 0x0F
+    while len(out) < EU_LIMIT:
+        if nib == 0:
+            if high:              # byte-aligned literal, checked for 0
+                o += 1
+                ch = data[o]
+                out.append(ch)
+                if ch == 0:
+                    break
+                prev = ch
+            else:                 # split literal, not checked for 0
+                ch = ((data[o] | data[o + 1] << 8) >> 4) & 0xFF
+                out.append(ch)
+                prev = ch
+                o += 1
+                cur = data[o]
+        elif nib < 14:
+            ch = data[EU_FOLLOW + EU_FOLLOW_STRIDE * prev + nib]
+            out.append(ch)
+            if ch == 0:
+                break
+            prev = ch
+        else:
+            stop = False
+            for _ in range(nib - 13):
+                ch = data[EU_FOLLOW + EU_FOLLOW_STRIDE * prev]
+                out.append(ch)
+                if ch == 0:
+                    stop = True
+                    break
+                prev = ch
+            if stop:
+                break
+        if not high:
+            high = True
+            nib = cur >> 4
+        else:
+            o += 1
+            cur = data[o]
+            high = False
+            nib = cur & 0x0F
+    return bytes(out)
+
+
+class EuropeText:
+    """Europe story text: raw bytes as the game builds them, and a readable form."""
+
+    def __init__(self, data: bytes):
+        self.data = data
+
+    def raw(self, index: int) -> bytes:
+        """Bytes the renderer reads for text id `index`, up to and including the first 0x00
+        (compressed: everything the decompressor writes, which can go past a split-literal 0x00)."""
+        off, compressed = eu_pointer(self.data, index)
+        if compressed:
+            return eu_expand(self.data, off)
+        end = self.data.index(0, off)
+        return self.data[off:end + 1]
+
+    @staticmethod
+    def tokens(raw: bytes) -> list[tuple[str, int | str]]:
+        """Stage B: structured tokens. ("text", str) for printable runs, ("ctrl", byte),
+        ("pause", (nn, tt)), ("byte", b) for bytes without a known meaning. Stops at the first 0x00."""
+        toks: list[tuple[str, int | str]] = []
+        run: list[str] = []
+
+        def flush():
+            if run:
+                toks.append(("text", "".join(run)))
+                run.clear()
+
+        i = 0
+        n = len(raw)
+        while i < n:
+            b = raw[i]
+            i += 1
+            if b == 0x20 or 0x21 <= b <= 0x7F or 0xC0 <= b <= 0xF3:
+                run.append(GLYPH_TEXT.get(b, chr(b)))
+                continue
+            flush()
+            if b == 0x80:          # 0x80 nn tt: the layout pass copies exactly three bytes
+                toks.append(("pause", (raw[i] if i < n else 0, raw[i + 1] if i + 1 < n else 0)))
+                i += 2
+            elif b in CONTROL_TOKENS:
+                toks.append(("ctrl", b))
+                if b == 0x00:
+                    break
+            else:
+                toks.append(("byte", b))
+        flush()
+        return toks
+
+    @staticmethod
+    def readable(raw: bytes) -> str:
+        parts = []
+        for kind, v in EuropeText.tokens(raw):
+            if kind == "text":
+                parts.append(v)
+            elif kind == "pause":
+                nn, tt = v
+                parts.append(f"{{PAUSE:{nn:02X}}}" if tt == 0x80 else f"{{PAUSE:{nn:02X}:{tt:02X}}}")
+            elif kind == "ctrl":
+                parts.append(CONTROL_TOKENS[v])
+            else:
+                parts.append(f"{{${v:02X}}}")
+        return "".join(parts)
+
+    @staticmethod
+    def pause_frames(nn: int, tt: int) -> int:
+        """Frames of a 0x80 nn tt pause ($8CA5D1)."""
+        return ((tt << 8 | nn) >> 1) & 0x3FFF
+
+    def text(self, index: int) -> str:
+        return self.readable(self.raw(index))
+
+
+# =============================================================================
+# USA (token codec, Encoding.cpp port)
+# =============================================================================
 US_OFFSETS = {
     "ptr_table": 0x11D000,
     "ptr_count": 3002,
@@ -189,43 +275,22 @@ US_OFFSETS = {
     "dic2_data": 0x11F66C,
     "dic1_ptr":  0x11F46C,
     "dic1_data": 0x11F7D5,
-    "relative":  False,   # US pointers are absolute file offsets
 }
 
-# Europe: deliberately None. Candidates are listed in the docstring/report.
-EUROPE_OFFSETS = {
-    "ptr_table": None,     # candidate 0x128000 (rejected, see docstring)
-    "ptr_count": None,
-    "dte":       None,
-    "tbl_eng":   None,
-    "dic2_ptr":  None,
-    "dic2_data": None,
-    "dic1_ptr":  None,
-    "dic1_data": None,
-    "relative":  None,
+# Readable names of the US stage B control bytes (Encoding.cpp::DecodeString).
+US_CONTROL_TOKENS = {
+    0x81: "{NAME:Boy}", 0x82: "{NAME:Dog}", 0x83: "{Player3}", 0x84: "{Player4}",
+    0x8B: "{CHOICE}", 0xA1: "{COUNT}", 0xA2: "{ITEM}",
 }
 
-OFFSETS_BY_REGION = {"usa": US_OFFSETS, "europe": EUROPE_OFFSETS}
-
-# Known SoE lines for HARD verification. If none of them shows up in the output,
-# the offset/dictionary configuration is wrong -> do not deliver.
+# Known SoE lines for a hard check of a full decode.
 KNOWN_LINES = ("gain item", "Nothing", "Chocobo", "Podunk", "exchange", "Jewel")
 
 
-# =============================================================================
-# Codec (faithful port of Encoding.cpp)
-# =============================================================================
 class Codec:
-    """Holds the six tables and expands/decodes strings.
-
-    Constructed from `rom.data` and an offset set. Raises `ValueError` if a
-    required offset is missing (None) so the caller can catch it cleanly.
-    """
+    """US codec: the six tables, expand (stage A) and decode (stage B)."""
 
     def __init__(self, data: bytes, off: dict):
-        for key in ("dte", "tbl_eng", "dic2_ptr", "dic2_data", "dic1_ptr", "dic1_data"):
-            if off.get(key) is None:
-                raise ValueError(f"Codec offset '{key}' not determined (region not configured)")
         self.data = data
         self.off = off
         self._build()
@@ -234,33 +299,20 @@ class Codec:
         return struct.unpack_from("<H", self.data, o)[0]
 
     def _cstr(self, o: int) -> bytes:
-        """Null-terminated raw string starting at o (without the 0)."""
-        e = o
-        n = len(self.data)
-        while e < n and self.data[e] != 0:
-            e += 1
+        e = self.data.index(0, o)
         return self.data[o:e]
 
     def _build(self):
-        # dte: 64 pairs = 128 bytes from off['dte'].
         d = self.off["dte"]
         self.dte = [(self.data[d + i * 2], self.data[d + i * 2 + 1]) for i in range(64)]
-        # tbl_eng: 64-byte scatter from off['tbl_eng'].
         t = self.off["tbl_eng"]
         self.tbl_eng = [self.data[t + i] for i in range(64)]
-        # dic2: 63 entries, ptr slots 1..63 (slot 0 skipped as in the original).
         p2, b2 = self.off["dic2_ptr"], self.off["dic2_data"]
         self.dic2 = [self._cstr(b2 + self._u16(p2 + i * 2)) for i in range(1, 64)]
-        # dic1: 256 entries.
         p1, b1 = self.off["dic1_ptr"], self.off["dic1_data"]
         self.dic1 = [self._cstr(b1 + self._u16(p1 + i * 2)) for i in range(256)]
 
     def expand(self, start: int, limit: int = 8192) -> bytes:
-        """Stage A: tokens from `start` -> expanded byte stream (incl. control bytes).
-
-        Ends as soon as a 0 would be written via tbl_eng (terminator) or
-        `limit` is reached (guard against broken pointers).
-        """
         data = self.data
         out = bytearray()
         i = start
@@ -269,32 +321,26 @@ class Codec:
             c = data[i]
             i += 1
             if c < 0x40:
-                # Single character via scatter table; 0 => end of string.
                 ch = self.tbl_eng[c]
                 out.append(ch)
                 if ch == 0:
                     break
             elif c < 0x80:
-                # Literal copy of (c & 0x3F) raw bytes.
                 size = c & 0x3F
                 out += data[i:i + size]
                 i += size
             elif c < 0xC0:
-                # DTE pair.
                 a, b = self.dte[c - 0x80]
                 out.append(a)
                 out.append(b)
             elif c == 0xC0:
-                # Dictionary #1, index = following byte.
                 out += self.dic1[data[i]]
                 i += 1
             else:
-                # Dictionary #2, index = c - 0xC1.
                 out += self.dic2[c - 0xC1]
         return bytes(out)
 
     def decode(self, start: int) -> str:
-        """Stage B: make the expanded stream readable (control codes -> tokens)."""
         stream = self.expand(start)
         s = []
         i = 0
@@ -311,181 +357,90 @@ class Codec:
                 elif b == 0x0B:
                     s.append("{VTAB}")
                 elif b == 0x5F:
-                    s.append("...")           # '_' = ellipsis in the original
+                    s.append("...")
                 else:
                     s.append(chr(b))
+            elif b == 0x80:
+                raw = []
+                while i < n and stream[i] not in (0x80, 0x81, 0x82):
+                    raw.append(f"{stream[i]:02X}")
+                    i += 1
+                if i < n:
+                    raw.append(f"{stream[i]:02X}")
+                    i += 1
+                s.append("{S:" + " ".join(raw) + "}")
             else:
-                if b == 0x80:
-                    # <S ...> block: raw bytes up to the next name/Boy/Dog code.
-                    raw = []
-                    while i < n and stream[i] not in (0x80, 0x81, 0x82):
-                        raw.append(f"{stream[i]:02X}")
-                        i += 1
-                    if i < n:
-                        raw.append(f"{stream[i]:02X}")
-                        i += 1
-                    s.append("{S:" + " ".join(raw) + "}")
-                else:
-                    s.append(CONTROL_TOKENS.get(b, f"{{${b:02X}}}"))
+                s.append(US_CONTROL_TOKENS.get(b, f"{{${b:02X}}}"))
         return "".join(s)
 
 
-# =============================================================================
-# Public API (uniform soe signatures)
-# =============================================================================
-def _region_offsets(rom: Rom) -> dict:
-    return OFFSETS_BY_REGION.get(rom.region, EUROPE_OFFSETS)
-
-
-def decode_string(rom: Rom, ptr: int) -> str:
-    """Decode ONE story string from absolute file offset `ptr`.
-
-    Requires a configured region (US); raises `ValueError` if the codec
-    offsets of the ROM region are unknown (e.g. Europe, see docstring).
-    """
-    codec = Codec(rom.data, _region_offsets(rom))
-    return codec.decode(ptr)
-
-
-def _read_pointer(data: bytes, o: int) -> tuple[int, bool]:
-    """Decode a 3-byte text pointer -> (offset, compressed?). See docstring."""
+def _us_pointer(data: bytes, o: int) -> tuple[int, bool]:
     b0, b1, b2 = data[o], data[o + 1], data[o + 2]
     lo = (b0 | (b1 << 8)) & 0x7FFF
     hi = ((b1 | (b2 << 8)) & 0x7F80) << 9
     return lo | hi, bool(b2 & 0x80)
 
 
+# =============================================================================
+# Public API
+# =============================================================================
 def all_dialogues(rom: Rom) -> dict[int, str]:
-    """All story strings reachable via the text pointer table.
-
-    Key = entry index, value = decoded text. Requires a configured region
-    including its pointer table; raises `ValueError` otherwise.
-    """
-    off = _region_offsets(rom)
-    if off.get("ptr_table") is None or off.get("ptr_count") is None:
-        raise ValueError(f"Pointer table for region '{rom.region}' not determined")
-    codec = Codec(rom.data, off)
-    base = off["ptr_table"]
-    relative = off.get("relative", False)
-    text_base = off.get("ptr_table") if relative else 0
-    result = {}
-    for i in range(off["ptr_count"]):
-        p, compressed = _read_pointer(rom.data, base + i * 3)
-        target = (text_base + p) if relative else p
-        if not (0 <= target < len(rom.data)):
-            continue
-        # Uncompressed entries are plain ASCII up to 0x00 (DecodeStringAscii);
-        # we decode both via the same codec (expand is a no-op for plain
-        # ASCII except for the control codes).
-        result[i] = codec.decode(target)
-    return result
+    """All story strings of the ROM's own pointer table, key = text id."""
+    if rom.region == "usa":
+        codec = Codec(rom.data, US_OFFSETS)
+        result = {}
+        for i in range(US_OFFSETS["ptr_count"]):
+            p, _ = _us_pointer(rom.data, US_OFFSETS["ptr_table"] + i * 3)
+            if 0 <= p < len(rom.data):
+                result[i] = codec.decode(p)
+        return result
+    eu = EuropeText(rom.data)
+    return {i: eu.text(i) for i in range(EU_PTR_COUNT)}
 
 
-def _looks_english(strings) -> bool:
-    joined = "\n".join(strings)
-    return any(k in joined for k in KNOWN_LINES)
+def decode_string(rom: Rom, index: int) -> str:
+    """One story string by text id (Europe) or by file offset (USA, kept for old callers)."""
+    if rom.region == "usa":
+        return Codec(rom.data, US_OFFSETS).decode(index)
+    return EuropeText(rom.data).text(index)
 
 
 def extract(rom: Rom, out: Path) -> dict:
-    """Story dialogue -> assets/text/dialogue.{json,txt}.
+    """Story dialogue -> <out>/dialogue.{json,txt}, decoded from the ROM itself.
 
-    Only decodes if the output passes the HARD verification (known SoE lines
-    show up). Otherwise NO garbage is written, but a diagnostic report, so it
-    stays visible that the Europe offsets are still missing instead of
-    faking data.
+    dialogue.json maps text id -> readable string (control bytes as {TOKENS}). A hard
+    check (known lines must appear) guards against a wrong table.
     """
     out.mkdir(parents=True, exist_ok=True)
-
-    # Story dialogue: EU rebuilt the text system and its codec tables are not
-    # located. The US ROM decodes cleanly (US offsets verified) and the English
-    # story text is identical in content. If a US ROM sits next to the given
-    # ROM, we decode the dialogue from it.
-    if rom.region != "usa":
-        us = rom.path.parent / "Secret of Evermore (USA).sfc"
-        if us.exists():
-            rom = Rom(us)                       # region becomes "usa" via SHA1
-
-    off = _region_offsets(rom)
-    configured = off.get("ptr_table") is not None and off.get("dte") is not None
-    dialogues = {}
-    status = "unconfigured"
-    error = None
-    if configured:
-        try:
-            dialogues = all_dialogues(rom)
-            status = "decoded" if _looks_english(dialogues.values()) else "unverified"
-        except Exception as e:  # broken offsets / pointers -> report
-            status = "error"
-            error = str(e)
-
-    verified = status == "decoded"
-    if verified:
-        payload = {str(k): v for k, v in sorted(dialogues.items())}
-        (out / "dialogue.json").write_text(
-            json.dumps(payload, indent=2, ensure_ascii=False))
-        (out / "dialogue.txt").write_text(
-            "\n".join(f"{k}\t{v}" for k, v in sorted(dialogues.items())))
-        # Hard assertion as in text.py: at least one known line must be present.
-        joined = "\n".join(dialogues.values())
-        assert any(k in joined for k in KNOWN_LINES), "Verification failed"
-        return {"dialogues": len(dialogues), "status": "verified"}
-
-    # --- Diagnostics instead of garbage ----------------------------------------
-    diag = {
-        "status": status,
-        "region": rom.region,
-        "error": error,
-        "note": (
-            "Europe offsets for the story text codec are not determined. "
-            "The format is verified (see dialogue.py docstring), but without "
-            "the EU table offsets no verified text can be produced. "
-            "Candidates and search paths are in the docstring."
-        ),
-        "eu_candidates": {
-            "ptr_table_rejected": "0x128000",
-            "dict_words_seen": "0x16140..0x16660",
-        },
-    }
-    (out / "dialogue.json").write_text(json.dumps(diag, indent=2, ensure_ascii=False))
+    dialogues = all_dialogues(rom)
+    joined = "\n".join(dialogues.values())
+    missing = [k for k in KNOWN_LINES if k not in joined]
+    if missing:
+        raise AssertionError(f"dialogue check failed, missing {missing}")
+    (out / "dialogue.json").write_text(
+        json.dumps({str(k): v for k, v in sorted(dialogues.items())}, indent=2, ensure_ascii=False),
+        encoding="utf-8")
     (out / "dialogue.txt").write_text(
-        "# Story dialogue cannot be decoded yet.\n"
-        f"# status={status} region={rom.region}\n"
-        "# Reason: Europe codec offsets undetermined. Details in the module "
-        "docstring of soe/dialogue.py.\n")
-    return {"dialogues": 0, "status": status}
+        "\n".join(f"{k}\t{v}" for k, v in sorted(dialogues.items())), encoding="utf-8")
+    return {"dialogues": len(dialogues), "region": rom.region}
 
 
 if __name__ == "__main__":
-    # Self-check of the ALGORITHM (no ROM needed): a mini codec with known
-    # tables must deterministically produce the expected result.
-    fake = bytearray(0x1000)
-    # tbl_eng[1]='H', tbl_eng[2]='i', tbl_eng[0]=0 (terminator)
-    tbl = 0x100
-    fake[tbl + 0] = 0
-    fake[tbl + 1] = ord("H")
-    fake[tbl + 2] = ord("i")
-    # dte[0] = ("y","o")
-    dte = 0x200
-    fake[dte + 0] = ord("y")
-    fake[dte + 1] = ord("o")
-    # dic2 ptr/data: dic2[0] (token $C1) = "!!" ; ptr slot 1 points to offset 0
-    dic2_ptr, dic2_data = 0x300, 0x340
-    struct.pack_into("<H", fake, dic2_ptr + 1 * 2, 0)
-    fake[dic2_data + 0] = ord("!")
-    fake[dic2_data + 1] = ord("!")
-    fake[dic2_data + 2] = 0
-    # dic1 (unused here, but must be readable)
-    dic1_ptr, dic1_data = 0x380, 0x3C0
-    fake[dic1_data] = 0
-    off = dict(dte=dte, tbl_eng=tbl, dic2_ptr=dic2_ptr, dic2_data=dic2_data,
-               dic1_ptr=dic1_ptr, dic1_data=dic1_data)
-    codec = Codec(bytes(fake), off)
-    # Token sequence: $01('H') $02('i') $80(DTE 'yo') $C1(dic2 '!!') $41 <1 raw 'X'> $00(END)
-    msg = 0x000
-    prog = [0x01, 0x02, 0x80, 0xC1, 0x41, ord("X"), 0x00]
-    for k, v in enumerate(prog):
-        fake[msg + k] = v
-    codec = Codec(bytes(fake), off)   # rebuild with filled msg
-    got = codec.decode(msg)
-    assert got == "Hiyo!!X{END}", f"Self-check failed: {got!r}"
+    # Self-check of the Europe nibble codec on a synthetic table (no ROM needed).
+    data = bytearray(EU_FOLLOW + 256 * EU_FOLLOW_STRIDE + 0x100)
+    f = EU_FOLLOW
+    data[f + 0 * 14 + 1] = ord("H")         # prev 0, nibble 1 -> 'H'
+    data[f + ord("H") * 14 + 0] = ord("e")  # prev 'H', slot 0 -> 'e'
+    data[f + ord("e") * 14 + 0] = ord("l")
+    data[f + ord("l") * 14 + 0] = ord("l")
+    data[f + ord("l") * 14 + 2] = 0         # prev 'l', nibble 2 -> end
+    data[f + ord("o") * 14 + 3] = ord("!")
+    # Nibbles: 1 ('H'), 14 ('e'), 15 ('l','l'), 0 split literal 'o' = 0x6F, 3 ('!'), ...
+    # byte0 = lo 1, hi 14 -> 0xE1; byte1 = lo 15, hi 0 -> 0x0F; split literal takes hi of
+    # byte1 (0) ... so use an aligned literal instead: hi nibble 0 -> next byte is the literal.
+    msg = 0x10
+    data[msg:msg + 5] = bytes([0xE1, 0x0F, 0x6F, 0x03, 0x00])
+    # byte2 0x6F is the aligned literal 'o'; byte3: lo 3 -> '!', hi 0 -> aligned literal byte4 = 0
+    got = eu_expand(bytes(data), msg)
+    assert got == b"Hello!\x00", got
     print("dialogue.py self-check OK:", got)

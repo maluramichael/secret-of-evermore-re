@@ -27,8 +27,13 @@ def exe() -> Path:
     return Path(e)
 
 
-def run(lua: Path | str, env: dict | None = None, timeout: int = 240, rom: Path | str | None = None):
-    """Run Mesen with `lua` until the script calls emu.stop. Returns the CompletedProcess."""
+def run(lua: Path | str, env: dict | None = None, timeout: int = 240, rom: Path | str | None = None,
+        args: list[str] | None = None):
+    """Run Mesen with `lua` until the script calls emu.stop. Returns the CompletedProcess.
+
+    `args` are extra Mesen switches, e.g. ["--snes.ramPowerOnState=AllZeros"] for a deterministic
+    power-on (Mesen's default fills WRAM with random values). The test runner never saves settings,
+    so switches only apply to this run."""
     mesen = exe()
     rom = Path(rom or os.environ.get("SOE_ROM") or DEFAULT_ROM)
     lock_path = mesen.with_name("mesen.lock")
@@ -40,7 +45,7 @@ def run(lua: Path | str, env: dict | None = None, timeout: int = 240, rom: Path 
             except OSError:
                 time.sleep(0.5)
         try:
-            return subprocess.run([str(mesen), "--testRunner", "--noAudio", str(rom), str(lua)],
+            return subprocess.run([str(mesen), "--testRunner", "--noAudio", *(args or []), str(rom), str(lua)],
                                   env=dict(os.environ, **(env or {})), capture_output=True, timeout=timeout,
                                   creationflags=subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS)
         finally:
