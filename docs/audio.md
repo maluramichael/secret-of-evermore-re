@@ -186,6 +186,148 @@ playing song:
 Loading an area avoids all of this, because the game starts the song itself, and
 `$0E4D` then reports the real playing ID.
 
+## Sound driver in detail (Europe, traced and verified)
+
+Everything in this section was traced on the Europe ROM with Mesen2 (no input from power-on) and verified with a
+reference SPC700 + S-DSP that runs the real driver from Mesen2 APU dumps and stays identical to Mesen2 over 30 s
+(ARAM including the echo buffer, DSP registers and internal DSP state, timers). re-evermore rebuilds the driver as
+C++ (`engine/audio/driver*.cpp`) and reproduces the title song bit for bit (see "Rebuilding the driver" below).
+Tools: `tools/mesen/apu_probe.lua` (port log, song changes, screenshots), `tools/mesen/apu_dump.lua` (full APU
+dump on an SPC700 instruction boundary, including timer stages and DSP internals), `tools/mesen/apu_kon.lua`
+(key-on log), `soe/spc_disasm.py` (SPC700 disassembler), `soe/spc_upload.py` (decode uploads from a port log).
+Frame numbers are 50 Hz frames from power-on; they shift by one frame between runs because Mesen2 randomizes RAM
+at power-on.
+
+### What plays at power-on and on the title screen
+
+| Frame | Event |
+|---|---|
+| 100 | Squaresoft logo, silent |
+| 310-325 | IPL upload of the driver: 212-byte loader, then 6112 bytes from file `0x0180E0` to ARAM `$0700` |
+| 349-379 | Upload script of song 0 (common data: sample table, samples, sound effect tables) |
+| 388, 390 | KON `$FF` with all voice volumes 0 and envelopes 0: inaudible |
+| 424 | `$7E0E4D` = 1 |
+| 443-500 | Command `$0E` (driver hands over to the IPL loader), upload script of song 1, driver restarts at `$0700` |
+| 501 | Command `$02` |
+| 508 | Commands `$06` (parameter 0) and `$28` (parameter `$FF`) |
+| 528 | First audible key-on: the title song is **song 1** |
+| ~1900 | Song 1 has faded out (it runs about 28 s and does not loop) |
+| 1638, 1699 | Commands `$30` (parameter 0) and `$04` (parameter `$0A`): sound effect `$0A` on the title screen |
+| 2596-2662 | Command `$28` `$EF`, then fades and the next upload |
+| 2663 | `$7E0E4D` = 37, the next song after the title screen times out |
+
+Nothing is audible before song 1 (`apu_kon.lua`: the only key-ons before frame 509 are the two silent `$FF`).
+
+### Command protocol
+
+The CPU writes the parameter to `$2140`/`$2141`, a running counter to `$2142` and the command to `$2143`. The
+driver polls port 2 at many points (routine `$0BF3`), reads it twice for stability, compares it with the last
+counter (`$ED`), mirrors ports 0, 1 and 3 back and, for commands below `$4D`, calls the accept handler from the
+table at ARAM `$0BA5` (indexed by the command byte). The usual accept handler (`$0C40`) clears the input ports
+(`$F1` = `$B7`), acknowledges by writing the counter to output port 2 and appends the command to a 24-entry queue
+(`$1087`/`$FD04`/`$FD1C`, indices `$EA`/`$EB`/`$EC`). The main loop executes queued commands through the table at
+ARAM `$1DFC`. The game waits for the acknowledgement before it sends the next command.
+
+| Command | Meaning (as far as traced) |
+|---|---|
+| `$02` | After an upload: clear the echo buffer, set the ramp targets of the main volume to `$7F`, enable the sequencer (accepted directly by `$0C79`, not queued) |
+| `$04` | Start sound effect (parameter = effect number, table at `[$1EEE]`) |
+| `$06` | Start song (parameter = index into the song table of the uploaded data, 0 for every song upload seen) |
+| `$0E` | Enter upload mode: the driver copies its loader (`$FE80`) to `$0000` and jumps there; the CPU then uses the IPL protocol |
+| `$28` | Music volume (`$61`) |
+| `$30` | Parameters for the next sound effect (`$0241`/`$0242`) |
+
+### Upload scripts
+
+The song pointer table at `0x19903` does not point to sequence data but to **upload scripts**: a 16-bit block count,
+then per block a 16-bit length, a 24-bit SNES source address and a 16-bit ARAM destination. The source advances in
+32 KiB windows (after `$xx:FFFF` comes `$xx+1:8000`). Song 0's script (407 blocks) is the common data loaded once at
+boot; every other song's script is loaded on top of it (song 1: 34 blocks: sample table entries, samples,
+instruments, track pointers, track data). The track data of a song is scattered over the sample banks (for song 1
+at file `0x1E494`, `0x1E4A5`, `0x1F86A`, `0x1F8A8`, `0x1F8E7`, `0x2834A`, `0x29F75`, `0x2A857`, `0x2C079`).
+
+ARAM of a song = driver image (file `0x0180E0`, 6112 bytes at `$0700`) + script of song 0 + script of the song. This
+rebuild equals the Mesen2 dump after the song 1 upload in all 41662 uploaded bytes (`soe.audio.song_aram`,
+`engine/audio/song_data.cpp`). The only differing bytes inside the driver image, `$1087-$108E`, are the command
+queue.
+
+The US release carries a different build of the driver at the same file offset (5908 of 6112 bytes differ, code
+moved), with identical timer settings. The Europe tables above are not checked against the US ROM.
+
+### ARAM layout (song 1 loaded)
+
+| ARAM | Content |
+|---|---|
+| `$0000-$00EF` | driver variables (cleared at every driver entry) |
+| `$0100-$06FF` | per-voice and per-track tables (cleared at entry); `$0200` is the DSP sample directory (DIR = 2): slot n for voice n, slot 9 is a temporary entry |
+| `$0700-$1EDF` | driver code and tables (pitch table `$1510`/`$1600`, DSP register tables `$07DF-$0824`, GAIN rate table `$07B3`/`$07C9`, init table `$1151`, command tables `$0BA5`/`$1DFC`, sequence opcode table `$1C51`) |
+| `$1EE0` | pointer table used by routine `$1063` (`$1EE1` also holds the echo buffer page `$D4`; offset `+2` instruments; `+4` software envelopes; `+$0C` echo settings; `+$0E` sound effects; `+$1A` song track lists) |
+| `$1F00` | sample table: start and loop address per sample (4 bytes) |
+| `$3AC0-$C3A9` | BRR samples and song data |
+| `$D400-$FBFF` | echo buffer (ESA `$D4`, 10240 bytes) |
+| `$FC00-$FFFF` | more per-voice and per-track tables |
+
+Each BRR sample is preceded by a 3-byte header: a 16-bit pitch correction and a flag byte (bit 7: noise, bits 0-4
+noise frequency; bits 5 and 6 control key-off and key-on handling in the DSP update).
+
+### Timers, tempo and the 50/60 Hz question
+
+The driver sets `$FA` = `$FB` = 160 and `$FC` = 32: timer 0 and 1 tick at 8 kHz / 160 = **50 Hz**, timer 2 at
+64 kHz / 32 = **2 kHz**. The main loop (`$071E`) runs the 2 kHz volume ramp (`$074A`), the sequencer on timer 1
+(`$16F0`, optionally gated by a tempo accumulator `$CE` += `$CD`, set by sequence opcode `$FA`; `$CD` = 0 means every
+tick) and the DSP update on timer 0 (`$0830`). All three run on the APU's own oscillator (about 32040 samples/s,
+24.6 MHz / 768), independent of the video timing. The music therefore plays at the same tempo on PAL and NTSC
+consoles, and in an engine that runs its game logic at 60 Hz. The US driver uses the same timer values. Only
+CPU-side events are frame-timed (when a song or sound effect starts, fades); they move with the game logic.
+
+### Sequencer
+
+Up to `$88` tracks per song (track list at `[$1EFA]`), each with a pointer (`$8F`/`$A3`+X), a wait counter
+(`$B7`+X), a state (`$0366`+X: 0 off, 2 waiting, 4 reading events) and a priority (`$02B2`+X). Tracks are processed in
+priority order (list `$0107`); the 8 DSP voices are assigned dynamically by priority (`$0E92`), shared with sound
+effects. Event bytes:
+
+| Byte | Event |
+|---|---|
+| `$80-$BF` | note: pitch = byte - `$60`, next byte = duration in sequencer ticks |
+| `$C0-$DF` | rest of (byte - `$BF`) ticks, releases the note |
+| `$E0-$FF` | command via the table at `$1C51` (`$EF` note with explicit pitch byte, `$F0` track end, `$F2` track volume, `$F3` priority, `$F5` instrument, `$F6` loop start, `$F8`/`$FD`/`$FF` rests of 32/64/0 ticks without release, `$FA` tempo step, `$FB` panning offset; the rest are not traced yet) |
+
+Pitch is computed in 1/20 semitone: note * 20 - 900 + fine tuning + loop transposition + per-voice offset +
+sample pitch correction; routine `$14BC` turns it into the DSP pitch with a 240-step octave table (`$1510`/`$1600`)
+shifted by octave.
+
+### DSP update (50 Hz)
+
+Per tick, four passes over the 8 voices: (1) read ENDX, switch samples (copy the sample table entry into the voice's
+DIR slot; for the switch the voice plays slot 9, which holds the old loop address, so it does not click; read the
+sample header: noise, pitch correction), decide key-ons; write KOFF; (2) target volumes left/right from volume and
+panning (`$0228`/`$0230`+X), reached by the 2 kHz ramp; (3) pitch; (4) envelope: the driver keeps its own software
+envelope (`$127C`, data from the instrument), multiplies it with track and music volume and steers the hardware
+envelope towards it with GAIN (linear increase/decrease rates from `$07B3`/`$07C9`, compared with ENVX), then writes
+pitch. Finally KON. The hardware ADSR is not used (ADSR1 = 0).
+
+### Power-on garbage reaches the music
+
+At song start the driver also sets up the silent voices with sample 0. No upload script writes the sample table
+entry of sample 0 (`$1F00-$1F03`), so the driver reads whatever was in ARAM at power-on and the 3 header bytes in
+front of that address. If that header has the noise flag, the driver writes the noise frequency into FLG, and every
+later noise instrument sounds different. On real hardware the result depends on the power-on RAM contents; Mesen2
+randomizes them per run. With zeroed ARAM the entry points to `$0000`, and the driver reads the header from `$FFFD-$FFFF`, where the IPL ROM is mapped (`$00 $C0 $FF`): the noise flag is set and the noise frequency becomes 31. re-evermore starts from zeros and behaves exactly like that (verified against Mesen2 with `--snes.ramPowerOnState=AllZeros`).
+
+### Rebuilding the driver (re-evermore)
+
+The driver code is not executed. Each routine that the title song and the title screen commands use is rebuilt as
+C++ with the original control flow, the variables at their original ARAM addresses and the exact SPC700 cycle count
+of every instruction, with DSP, timer and port accesses on the bus cycle of the original instruction (the S-DSP
+reads its registers at fixed steps inside each sample, so a register write one cycle late can change a sample). Proof
+in `tests/test_audio.cpp` against the real driver in the reference APU, both started from the dump at driver entry
+after the song 1 upload with the CPU commands of the title screen replayed at their SPC cycle: 321805 control points
+reached on the same cycle, 292342 DSP register writes identical (cycle, register, value), 961200 samples (30 s) of
+32 kHz output identical. With ARAM rebuilt from the ROM instead of the dump (plus the 7 power-on bytes above copied
+from the dump) the output is identical as well, and against a Mesen2 run with zeroed power-on RAM the ARAM rebuilt from the ROM needs no bytes from the dump at all. Paths that the title song does not use report the original
+address instead of guessing.
+
 ## References
 
 - Data Crystal ROM map (audio ranges): https://datacrystal.tcrf.net/wiki/Secret_of_Evermore/ROM_map

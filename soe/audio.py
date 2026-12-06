@@ -234,3 +234,61 @@ def extract(rom: Rom, out: Path) -> dict:
     (out / "README.md").write_text("\n".join(readme) + "\n")
 
     return {"instruments": len(samples), "songs": len(songs)}
+
+
+# --- Upload scripts and the ARAM of a song (see docs/audio.md, "Upload scripts") ------------------------------
+
+DRIVER_ROM = 0x0180E0             # driver image, uploaded to ARAM $0700
+DRIVER_SIZE = 6112
+DRIVER_ARAM = 0x0700
+
+
+def upload_script(data: bytes, song: int) -> list[tuple[int, int, int]]:
+    """[(length, snes_source, aram_destination), ...] of the upload script of `song`.
+
+    The song pointer table points to these scripts: a 16-bit block count, then 7 bytes per block.
+    """
+    t = SONG_PTR_TABLE + 3 * song
+    p = data[t] | data[t + 1] << 8 | data[t + 2] << 16
+    f = ((p >> 16) & 0x3F) << 16 | (p & 0xFFFF)
+    n = data[f] | data[f + 1] << 8
+    f += 2
+    out = []
+    for _ in range(n):
+        out.append((data[f] | data[f + 1] << 8, data[f + 2] | data[f + 3] << 8 | data[f + 4] << 16,
+                    data[f + 5] | data[f + 6] << 8))
+        f += 7
+    return out
+
+
+def read_windowed(data: bytes, snes: int, length: int) -> bytes:
+    """Bytes from a SNES address; the source runs in 32 KiB windows ($xx:FFFF is followed by $xx+1:8000)."""
+    bank, addr = snes >> 16, snes & 0xFFFF
+    out = bytearray()
+    for _ in range(length):
+        out.append(data[((bank & 0x3F) << 16) | addr])
+        addr += 1
+        if addr > 0xFFFF:
+            addr, bank = 0x8000, bank + 1
+    return bytes(out)
+
+
+def song_aram(data: bytes, song: int) -> tuple[bytearray, bytearray]:
+    """(aram, written) for `song`: driver image, upload script of song 0, upload script of `song`.
+
+    Verified for song 1 against a Mesen2 dump after the upload: all 41662 uploaded bytes equal.
+    """
+    aram = bytearray(0x10000)
+    written = bytearray(0x10000)
+
+    def put(dst: int, chunk: bytes) -> None:
+        for i, v in enumerate(chunk):
+            aram[(dst + i) & 0xFFFF] = v
+            written[(dst + i) & 0xFFFF] = 1
+
+    put(DRIVER_ARAM, data[DRIVER_ROM:DRIVER_ROM + DRIVER_SIZE])
+    for s in (0, song):
+        for length, src, dst in upload_script(data, s):
+            put(dst, read_windowed(data, src, length))
+    return aram, written
+
