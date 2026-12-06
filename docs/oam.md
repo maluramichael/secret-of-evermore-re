@@ -1,8 +1,9 @@
 # OAM building, sprite VRAM slots and OBJ palettes
 
-Static analysis of the Europe ROM (no emulator run yet), complementing [sprites.md](sprites.md). Goal: enough detail
-to rebuild the OAM shadow, sprite VRAM and OBJ CGRAM byte for byte. DP means D = $0000; the shadow is `$7E:AC42`
-(544 bytes) with DBR = $7E. Points marked **unverified** are read from code only.
+Analysis of the Europe ROM, complementing [sprites.md](sprites.md). Goal: enough detail to rebuild the OAM shadow,
+sprite VRAM and OBJ CGRAM byte for byte. DP means D = $0000; the shadow is `$7E:AC42` (544 bytes) with DBR = $7E.
+Points marked **unverified** are read from code only; everything else is verified by the rebuild in re-evermore
+(`engine/sprite/sprite_snes.cpp`, test `sprite_matches_oracle`, see "Verification" at the end).
 
 ## Frame lifecycle
 
@@ -15,13 +16,22 @@ Order: compose calls, finalize `$808FED`, NMI, frame wait `$80858C`, reset `$808
   `[$143A] = $D3` (high-water mark); queue terminators `$15D8[CB] = 0`, `$163E[CD] = 0`; `D3 = 0`, `D5 = $01FF`,
   `D7 = $40`, `D9 = 1`. The high table (+$200..$21F) is never refilled: bytes past the last group written keep
   older bits, so the shadow persists across frames. If compose runs after `$808E99` before any finalize,
-  `D5 = $FFFF` wraps the first high-table byte to offset 0 (**unverified** whether that happens).
+  `D5 = $FFFF` wraps the first high-table byte to offset 0. This does happen: after each of the six full inits
+  in the slice a compose runs before the next finalize (verified by the rebuild).
 - NMI `$80823E`, only if `$0F3C == 0 && $D9 != 0`: 8x8 queue: VMAIN $80, DMA mode 1 to $2118, source `$7E6C91`
   running on; per nonzero word `$15D8[i]`: VMADD = word, 32 bytes. 16x16 queue, source `$7E72D1`: per nonzero
   word `$163E[i]`: 64 bytes to addr, 64 bytes to `addr | $0100`. Then OAMADDR = 0 and $220 bytes from `$7EAC42`.
-  When skipped, OAM is not transferred either.
+  When skipped, OAM is not transferred either. If `$0F3C != 0` while `$D9 = 1`, the next reset clears the queues:
+  the slots count as loaded but their tiles never reach VRAM (does not happen in the slice).
+- The CGRAM queue (`$808393`) is gated by `$0F3E` only, independent of `$D9`: palette uploads also go out in frames
+  whose sprite transfer is skipped.
 - Reset `$808F84`: returns if `D9 == 0`; else `D9 = 0`, `CB = CD = CF = D1 = 0`, both used lists spliced onto
   their free lists, budget `$D8 = $96` (150).
+- The budget is shared with the BG tile animation `$90A1B9`: at `$90A288` it subtracts 12 per animation frame it
+  uploaded this frame (DP `$02` counts down from 10 per upload, so `$D8 -= 12 * (10 - $02)`). The subtraction is
+  16 bit over `$D8/$D9` (`$D9` is 0 there, after the reset) and clamps at 0. In map frames with tile animation the
+  sprites get less than 150 (title copyright, frame 1856: `$D8 = $66`, so only 14 of 18 new 16x16 chunks load and
+  the other four appear a frame later).
 - High-table packing: entry k's bits go to `$AC42 + $200 + k/4`. `D7` steps 1, 4, $10, $40; when `D7 << 1` has
   bit 7 set a new byte starts (`D5++`, `D7 = 1`, byte overwritten), later entries OR into it. Size bit = `D7 << 1`,
   X bit 8 = `D7`.
@@ -29,7 +39,9 @@ Order: compose calls, finalize `$808FED`, NMI, frame wait `$80858C`, reset `$808
 ## sprite_compose `$809032` / `$80903F`
 
 - `$809032` sets `$07 = $CE`; `$80903F` (display-list walker) only clears bit 0 of `$07`, which there is the high
-  byte of node +$0A (16-bit `STA $06`), so the mask is per node (origin in the entity **unverified**).
+  byte of node +$0A (16-bit `STA $06`), so the mask is per node. The node's `$06/$07` word comes from `$8FC708`
+  (base `$CC20`, `$CC30` or `$FC20` from entity +$3C, +$18 and +$10, ORed with entity +$0C or `$0200` when +$0C is
+  0); see sprites.md "Display list".
 - Inputs `$02`/`$04` X0/Y0 (16 bit), `$06` attribute base, `[$26]` metasprite; count 0 returns.
 - Bounding-box pre-cull only if count >= 3 (h2/h3 signed left/top, h4/h5 unsigned width/height, neg = bit 15):
   ```
@@ -42,12 +54,15 @@ Order: compose calls, finalize `$808FED`, NMI, frame wait `$80858C`, reset `$808
   ```
   count < 3 always takes the slow path.
 - Chunks in order 0..count-1 (stride 5, chunk 0 gets the lowest OAM index). Before each: `if (D3 & $FE00)
-  return` (128 entries). flags bit 0 selects 16x16.
+  return` (128 entries). flags bit 0 selects 16x16. The chunk offset (start = dataoff, +5 per chunk) is an 8-bit
+  index register, so it wraps at 256. Byte offsets inside a chunk at offset o: slow path x at `(o + 1) & $FF`, y and
+  block at x + 1 and x + 2 (16-bit index by then); fast path x at `(o + 1) & $FF`, y at `(o + 2) & $FF`, block at
+  y + 1.
 - Slow 8x8 `$80911D`: `x = sx(c1) + X0`, `y = sx(c2) + Y0`; skip if neg(x+7), !neg(x-$100), neg(y+7) or
   !neg(y-$E0); then the slot (below), skip on failure. OAM `+0 = x`, `+1 = y`, `+2 = slot`,
-  `+3 = ((flags & $07) + $06) & $FF` (added, not ORed). High bits: new byte = `(x >> 8) & 1`, otherwise OR `D7`
+  `+3 = ((flags & [DP $07]) + [DP $06]) & $FF` (added, not ORed). High bits: new byte = `(x >> 8) & 1`, otherwise OR `D7`
   if `x & $8000`.
-- Slow 16x16 `$8091FC`: same with -15 (`CMP #$FFF1`); `+2/+3 = tile16[s] | (((flags & 7) + $06) | nt16[s]) << 8`;
+- Slow 16x16 `$8091FC`: same with -15 (`CMP #$FFF1`); `+2/+3 = tile16[s] | (((flags & [$07]) + [$06]) | nt16[s]) << 8`;
   high bits: new byte `((x >> 8) & 1) | 2`, otherwise `(D7 << 1) | (x & $8000 ? D7 : 0)`.
 - Fast path `$8092EA` (no culling): `x = (c1 + X0) & $FF`, `y = (c2 + Y0) & $FF` (8-bit adds), X bit 8 = 0;
   high bits: 8x8 new byte STZ, 16x16 new byte 2, otherwise OR `D7 << 1`.
@@ -69,6 +84,11 @@ Order: compose calls, finalize `$808FED`, NMI, frame wait `$80858C`, reset `$808
 
 - Lookup: `s = map[block]`; hit if `slotblock[s] == block` (word). `map` is never cleared; a stale s reads past
   the table into the link arrays or the OAM shadow, so emulate the WRAM bytes literally.
+- The 8x8 map has room for blocks 0-$185C only: `$7D51 + block` reaches the slot-to-block table `$95AE` at block
+  $185D. The title lightning uses 8x8 blocks $1881-$1889, so the loader writes their slot numbers (0-8) as bytes
+  into `$95D2-$95DA`, the words of slots 18-22; later lookups of those blocks read the map from there. This, not
+  the reserve bug, is the source of the odd slot-to-block words (`0100 0302 0504 0706 FF08`) seen from the
+  lightning on (frames 1635-2600).
 - Hit: unlink s, insert at the head of the used list (`$80916B`).
 - Miss (`$80919D` / `$80927C`): `if D8 < cost: skip`; `s = A[free]`, skip if the free list is empty; `D8 -= cost`
   (budget shared by both paths). Loader `$80A4B4` / `$8096FD`: pop free head, push on used head,
@@ -83,7 +103,8 @@ Order: compose calls, finalize `$808FED`, NMI, frame wait `$80858C`, reset `$808
 - Reserve `$808DB4` (callers `$80C217`, `$80C225`, `$80C9B7`, `$80C9C5`), VRAM word range `$2E..$30`: 8x8
   `t0 = ($2E & $1FF0) >> 4`, `t1 = min((($30 & $1FF0) >> 4) + 1, $80)`, each slot in [t0, t1) unlinked and
   self-linked; 16x16 `[(max(t0 - $80, 0) >> 2) & ~7, ((t1raw - $80) >> 2) | 7)` if `t1raw >= $80`. Bug: runs
-  8-bit and writes $FF to `$95AE + s` / `$AABC + s` as a byte (corrupts slot s/2's word).
+  8-bit and writes $FF to `$95AE + s` / `$AABC + s` as a byte (corrupts slot s/2's word). Reserve and unreserve
+  are not called up to the first playable map (map 70), so this part is **unverified**.
 - Unreserve `$808E51`: for s = $7F..0 (and $5F..0) with `A[s] == s`, insert s at the free head.
 
 ## OBJ palettes
@@ -94,7 +115,11 @@ Order: compose calls, finalize `$808FED`, NMI, frame wait `$80858C`, reset `$808
   (shadow base `$7E6187` = colour 0) and `$90CFDB` (Y = $010F): source `$90:ptr + 2`, CGRAM 129 + 16 * pal,
   30 bytes via `$8085FA` (direct DMA in forced blank, else 7-byte queue entries at `$1294+`, write index `$1290`,
   ring $E0, NMI `$808393`). Colour 0 is not written here.
-- Per-slot cache of the loaded pointer `$127A + 2 * pal`; loaded only when it differs.
+- Per-slot cache of the loaded pointer `$127A + 2 * pal`; loaded only when it differs. The cache is reset to 0 on
+  map changes but CGRAM keeps the old colours (rows 0, 1 and 5 in the villa 1995, checkpoints 43-51).
+- Other writers of the OBJ rows in the slice: the colour fades of opcode `$97` (title copyright and "Press START",
+  row 0 via `$7E65F1`), the white flashes (checkpoints 33 and 57 set colour 128 + 16 * 7 to `$7FFF`) and the
+  CGRAM clear at power-on. Colours from bank $90 have bit 15 clear; CGRAM keeps 15 bits.
 - Boy (pal 6) `$D0CC52` (also `$8F8255` / `$8F9326`), dog (pal 7) `$D0CC5F`; enemies `$D0CD3E` (pal 0 from
   record +$09, pal 1 from +$0B), pal 3 at `$D0CEA1`; full assignment **unverified**.
 
@@ -105,3 +130,23 @@ $D6 $D7 $D8 $D9`, `$143A`, the queues `$15D8-$16xx`, the buffers `$7E6C91-$7E7D5
 shadow `$7E6187-$7E6386`, queue `$1290-$1373`, records `$0A26-$0AB9`. VRAM is not in WRAM: decode
 `slotblock[s]` into every slot that is not self-linked (reserved slots belong to other code). With `$D9 = 1`
 (after finalize, before NMI) the queues hold uploads not yet in VRAM.
+
+## Verification
+
+re-evermore replays a trace of every call into this engine (`tools/mesen/sprite_trace.lua`: compose calls with
+their DP inputs, init, reset, finalize, NMI flags, the tile-animation budget cut, palette loads, foreign VRAM and
+CGRAM writes) from power-on through the slice oracle's run and compares at every checkpoint up to the first
+playable map (frames 68-19233, 73 checkpoints):
+
+- OAM (544 bytes), sprite VRAM `$C000-$FFFF` and CGRAM 128-255 byte for byte at all 73 checkpoints.
+- The OAM shadow after every finalize (4982 frames with a changed shadow) and `$D8`/`$D3` at every compose call.
+- The restore from a WRAM dump: restored at each checkpoint after finalize, replayed to the next, OAM and sprite VRAM
+  equal (60 of 60).
+- The display list rebuilt from the entity chain in WRAM gives the same compose calls in the same order as the
+  game (56 checkpoints with actors).
+
+Direct callers of `$809032` in the slice: `$8CBC31`/`$8CBC37` (name entry cursor), `$8FC619` (HUD portrait
+`$CD3F03`, from frame 18948), `$91CA8D` (frames 1634-15385, e.g. metasprite `$CD556B`; role not traced). In map
+frames the order is: NMI, reset, tile animation (budget cut), direct calls, display list, finalize. Not exercised
+and still unverified: reserve/unreserve, the `$0F3C` skip with pending uploads, queue lengths past one frame
+without reset.

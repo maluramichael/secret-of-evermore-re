@@ -495,3 +495,20 @@ Entity fields used here, in addition to the table above: +$0C attribute word (pa
 (bit 10: priority 3 while `$23C1` is set), +$18 bits 4-5 level, +$1E height, +$3C visibility (bits 8-11, `$8` =
 hidden) and level/priority bits, +$82 draw kind, +$84 last sort key, +$86 argument of draw kind 4.
 
+Animation VM in the slice (verified): re-evermore's rebuild (`engine/sprite/anim.cpp`) matches every dispatcher
+call from power-on to the first playable map (60523 of 60524 calls; `tools/mesen/sprite_anim.lua` logs each call
+with the whole entity block before and after) on the fields the VM owns (+$00-+$0B, +$0E, +$10, +$16, +$44, +$82).
+The one call left out runs `$1F` (random wait). Opcodes seen: waits `$01-$1E`, `$20`, `$21`, `$22-$2C`, `$2D`, `$2E`,
+`$32`, `$39`, `$41`, `$42`, `$4B`, `$4D`, `$4F`, `$52`, `$53`, `$54`, `$5A`, and `$00` as a final no-op (`$80`).
+
+- Pitfall: the engine code runs from the FastROM mirror. Exec hooks on `$D0xxxx` never fire; use `$9080D2` etc.
+  (likewise `$8096BA` for the walker, `$8FC5B3` for the render pass). Real entry: `$9080CE` (`JSL $90817B` sets
+  cursor and loop mark from the action table `$C40000` and +$05 = 1) or `$9080D2` directly.
+- Dispatcher: +$0E += 1 (16 bit); the cursor points past the opcode while a handler runs; a wait opcode stores the
+  count in +$05 and persists the cursor; after the final opcode (bit 7) `DEC +$05`, and only when that reaches 0 is
+  +$05 set to 1 and the cursor persisted, so the opcodes after a wait (e.g. a move) repeat every frame of the wait.
+- Corrections to the opcode table above: `$39` (`$D08BC3`, 3 operand bytes) is a counted loop: word at
+  entity + operand minus 1; if 0, continue after the operands, else store it and jump to the 16-bit target. `$32`
+  (`$D08B05`, 3 bytes): entity + byte = word. `$5A` (`$D0844C`, 1 byte): +$82 = byte (draw kind). `$53` with
+  +$12 bit 9 sets +$10 bit 0. `$2E` reads no operand for entities `$3DE5-$4FE4` with +$14 bit 5 set.
+  `$43` increments +$05 as a 16-bit word. `$4B` (`$D0885F`, 2 bytes) calls `$90CD7F`.
