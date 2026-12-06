@@ -328,6 +328,92 @@ reached on the same cycle, 292342 DSP register writes identical (cycle, register
 from the dump) the output is identical as well, and against a Mesen2 run with zeroed power-on RAM the ARAM rebuilt from the ROM needs no bytes from the dump at all. Paths that the title song does not use report the original
 address instead of guessing.
 
+### The slice in game order
+
+`tools/mesen/apu_slice.lua` (driven by `soe/spc_slice.py`) runs the slice oracle (`tools/mesen/slice_oracle.lua`,
+same inputs and Mesen2 switches as `soe.slice`) and adds a full APU dump at every driver entry (first instruction at
+`$0700` after an upload) plus the log of all CPU writes to `$2140-$2143` while the driver runs. The ports are mirrored
+in banks `$00-$3F` and `$80-$BF`, and the game writes them with whatever data bank is set (for example `$8C:2140`):
+logging only banks `$00` and `$80` loses commands. Mesen2 2.1.1 exits after 6000 to 10000 frames of this script
+(cause not found); `--from <checkpoint> --n0 <entries>` resumes from a slice checkpoint and continues the numbering.
+`emu.getState()` reports the master clock with 32 bits only; the SPC cycle in the same line resolves the overflow.
+
+Driver entries of the slice run (Europe, zeroed power-on RAM; frame = slice oracle frame):
+
+| Entry | Frame | Song | Scene |
+|---|---|---|---|
+| 1 | 311 | - | the 212-byte loader runs at `$0700` before the driver is uploaded |
+| 2 | 325 | - | driver only, no song data; ESA is still 0 and the DSP echo writes into page 0 |
+| 3 | 377 | 0 | common data (samples, sound effects), silent key-ons |
+| 4 | 497 | 1 | title, sound effect `$0A` |
+| 5 | 2264 | 22 | name entry |
+| 6 | 2724 | 29 | intro: Podunk 1965 |
+| 7 | 7360 | 40 | explosion |
+| 8 | 7863 | 38 | cinema |
+| 9 | 12648 | 23 | laboratory |
+| 10 | 15044 | 40 | teleport |
+| 11 | 15301 | 29 | Omnitopia |
+| 12 | 19031 | 23 | laboratory, first playable map |
+| 13 | 19358 | 61 | bazooka |
+| 14 | 19820 | 45 | first fight |
+| 15 | 22353 | 26 | victory |
+| 16 | 22684 | 46 | second robot wave |
+| 17 | 24228 | 39 | flight |
+| 18 | 24901 | 40 | crash |
+| 19 | 25071 | 9 | jungle |
+
+Without input the title runs out and song 37 follows (entry 5 at frame 2740 of a run without input,
+`soe.spc_slice --attract 6000`).
+
+Upload: command `$0E` (accepted directly through the table at `$0BA5`) keys off all voices (`$0D52` with Y = `$80`),
+ramps all volumes to 0, sets FLG to `$3F`, copies the loader from `$FE80` (`$61` bytes) to `$0000` and jumps there.
+The loader's last instructions are `MOV $F1,#$B0` (timers off, input ports cleared, IPL ROM on) and `JMP $0700`.
+After every upload the CPU's command counter starts again at 2 (command `$02`). Only the new song's script is
+uploaded; song 0's data stays. From command `$0E` to the driver entry the CPU needs about 1022 master cycles per
+uploaded byte plus 7.5 million (17.7 frames); the exact time varies by up to 0.4 frames with NMI and frame position.
+
+The song table has 71 entries (0 to 70); entry 71 points elsewhere. Song 58's script names sources behind the end of
+the 3 MiB ROM (`$F4:0609`, `$FF:0100`); the slice never loads it.
+
+More commands (execute table `$1DFC`, as far as traced):
+
+| Command | Meaning |
+|---|---|
+| `$08` | sound effect A with priority Y & `$7F` (`$023E`) |
+| `$10`, `$12`, `$24` | fade the echo volume `$023B` by Y every A ticks down (`$10`, `$24`) or up (`$12`); `$24` keys off all voices at the end (`$07.2`) |
+| `$14` | stop fading |
+| `$16` | fixed panning for all voices (`$03A2`, 0 = per instrument) |
+| `$1A` | key off all voices (music and sound effects) |
+| `$1C` | key off voices by Y: `$80`/`$FF` all, 0 only those playing sound effect A |
+| `$26` | sound effect A with panning offset Y (`$0240`) |
+| `$2A` | timer 1 target (`$FB`): sequencer tempo |
+| `$2C` | no effect (`RET`) |
+| `$2E`, `$34`, `$3C`, `$38` | store A in `$62`, `$023F`, `$0240`, YA in `$2E` |
+| `$32` | sound effect priority A & `$7F` (`$023E`) |
+| `$40` | fixed echo setting (`$0106`, `$FF` = per instrument, flag `$08.0`) |
+
+Frame timing: frame F of the oracle starts at master cycle (F - 1) * 425568 + 225 * 1364 (start of vertical blank in
+line 225); every logged write up to entry 8 lies in its frame. 181 of the 6004 checked writes, all in entries 9 to
+19, lie up to 0.094 frames earlier (lines 196 to 224) and carry the next frame's label, while writes right after
+vertical blank stay at line 225.0 to 225.5 up to frame 26072 (so the base does not drift). Probably main-loop writes
+in lag frames; not verified.
+
+re-evermore reproduces all of it: every driver entry from 2 on against the real driver (reference APU from the
+entry dump, commands from the log, up to the next upload) with identical control points, DSP writes and output, and the
+whole chain in the engine (`audio::Sound`: commands at their cycles, upload ends, song data from the extraction)
+with bit-identical output in every section. At entry 2 the echo reads and writes `$0000-$0003`, so the driver's
+table pointer at `$00/$01` changes under it and it reads I/O registers through `[$00]+Y`; the rebuild does these
+reads on the original bus cycle. At each entry the engine's APU equals the Mesen2 dump in ARAM, DSP registers, timers
+and echo state, except for the internal state of the voices (sample buffers, BRR position and latches) and ENDX: the
+DSP keeps decoding the silent voices while the CPU overwrites ARAM byte by byte, the engine writes the song at once.
+The bit-identical output of every section shows that this difference does not reach the sound. From power-on without
+any dump (DSP reset state, the loader in page 0 before the first entry, data from the extraction) the engine's output
+is bit-identical through the title and the first 60 s of song 37 of the run without input; the engine's command
+script for this (`audio/title_sound.cpp`, 132 commands with frame and master-cycle offset, four upload ends) is the
+only input, no port log. One register differs
+there: after power-on Mesen2 reports FLG = 0, the engine holds `$E0` (reset value in ares); the output is identical
+anyway.
+
 ## References
 
 - Data Crystal ROM map (audio ranges): https://datacrystal.tcrf.net/wiki/Secret_of_Evermore/ROM_map
