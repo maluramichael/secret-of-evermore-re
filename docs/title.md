@@ -4,9 +4,9 @@ What Secret of Evermore (Europe) shows from power-on to the title screen, where 
 palette, tilemap and register value comes from, and with which timing. Found by disassembling the
 boot code and checked against Mesen2 dumps of a cold boot. re-evermore reimplements it in
 `engine/scene/boot` and checks every frame against the dumps: the registers match in every frame
-1 to 2300, CGRAM and OAM in 1 to 1635, VRAM in 1 to 386 (the whole logo), and 11 checkpoints of the
-Slice-1 oracle (frames 68 to 1635). Open are the VRAM of the title scene (map building, tile
-animation, title text) and the sprites from frame 1636.
+1 to 2300, CGRAM and OAM in 1 to 1635, VRAM in every displayed frame up to 1636 (logo, map 97 with
+tile animation and streaming), and 11 checkpoints of the Slice-1 oracle (frames 68 to 1635). Open
+are the lightning, the title text, the sprites from frame 1636 and the Start path.
 
 Reference code: [`soe/title.py`](../soe/title.py) (logo decoder and schedule, dump driver,
 verification). Address conventions as in [rom.md](rom.md): `file = snes & 0x3FFFFF`.
@@ -48,7 +48,7 @@ re-evermore's `tests/test_title.cpp` reads the dump from `<rom dir>/../title/ora
 Input: a portable Mesen2 2.1.1 setup whose `settings.json` has no `Snes` section has no controller
 in port 1, and `emu.setInput()` silently does nothing (`$4218` and the game's `$0EC8` stay 0).
 Mesen applies `--a.b=value` switches to its config (`ConfigManager.ProcessSwitch`); `soe.title`
-passes them through a wrapper of `soe.mesen.run`. With this portable setup the older scripts in this
+passes them through `soe.mesen.run(args=...)`. With this portable setup the older scripts in this
 repo that "mash Start" deliver no input either (not checked under the configuration they were
 written with); the attract sequence loads its map on its own.
 
@@ -238,6 +238,91 @@ on the generic engine runs: map loader, tile animation, actors, event scripts (i
 - Copyright and "Press START" are sprites; their palettes fade through the CGRAM queue in steps every
   two frames: copyright in at 1862-1884, out at 2037-2059; "Press START" in at 2099-2121.
 
+### VRAM of the title scene (reimplemented, every displayed frame 507-1636 matches)
+
+Frames 387-506 are in forced blank; the loader's single steps are not reproduced there, only their
+result from frame 507 on (BG1 tilemap filled in 505/506, BG2 in 506/507; frame 506 catches the BG2
+fill half done).
+
+- Map graphics at VRAM `$4000`: first `$9091E2` DMAs the decompressed Block 3 (the three planar
+  stamp slices, `$11DC` bytes for map 97) from `$7F:11A0` to `$4000`, using VRAM as scratch; then the
+  16x16 blocks of all slots overwrite their tiles (`$8CCC4F`, the in-game tile decoder, DMAs straight
+  to VRAM). Tiles no slot uses keep the planar bytes or older content (logo graphics).
+- BG3 tilemap `$1000-$16FF` from the buffer `$7F:C800` (`$8CB39C`): `$0FFF` everywhere, the HUD
+  rectangle of `$8F87D4` (x 3, y 24, 28 x 4 cells) `$23FF` (`$8CB3AD`). `$1700` <- `$C4:1FF4`, `$3E80`
+  <- `$C4:2054`, `$3E90` <- `$C4:3D44`, `$3FE0`/`$3FF0` filled with the bytes at `$8CAFDB`/`$8CAFD9`.
+- Tilemap fill `$909380`: clear the 32x32 map (DMA from the zero at `$808000`), then 17 x 15 cells from
+  column `HOFS >> 4`, row `(VOFS + 1) >> 4`, each `[$7F:[$7F:cell*2] + 0 or 2]` (BG1 or BG2 word of the
+  cell's record) at tilemap `(row & 31) * 32 + (col & 31)`.
+- Streaming `$9098FF`, once per main-loop pass, BG1 (`$02 = 0`, record word +0) then BG2 (`$0400`, +2):
+  if `(VOFS + 1) >> 4` changed, the new row (`r + 14` when moving down, `r` when moving up) is built
+  from 17 cells into a 32-word ring buffer at `$097A` (BG1) / `$09BA` (BG2), index `col & 31`, and the
+  whole 64-byte buffer goes to tilemap row `row & 31` through the NMI DMA queue (VMAIN `$80`). If
+  `HOFS >> 4` changed, the new column (`c + 16` or `c`) is built from 15 cells into `$08FA` / `$093A`,
+  index `row & 31`, and the whole buffer goes to tilemap column `col & 31` with VMAIN `$81`. The buffers
+  keep stale entries; they are part of the result.
+- Cells outside the map are not clamped: the cell index `row * width + col` simply runs past the
+  pointer table. Row 47 of map 97 (one below the last) is visible in VRAM and reads the record area,
+  and some of those "pointers" point into the LZSS ring buffer `$7FA000`. The model of bank `$7F`
+  therefore holds: pointer table (`w*h` words), records `[BG1, BG2, collision, 0]` at
+  `w*h*2 + 8k`, one spare slot after the last record pre-filled with its own address (four times),
+  the LZSS ring (`ring[i & $FFF] = output[i]` over Block 1 and Block 3, the last decompressions), the
+  first `2 * channels` bytes of the ring overwritten with the frame-0 graphic of each animation channel
+  (`$90A0E5`), the prefix-summed graphics list at `$C300`, and the BG3 buffer at `$C800`. Checked
+  against the WRAM dump of frame 507.
+- Tile animation `$90A1B9`, once per main-loop pass. Per channel: `timer = timer - 1`; while it is
+  still >= 0 nothing happens. Otherwise `frame = (frame + 1) % frames`, `timer += ticks[frame]` (so the
+  new value is `ticks - 1`), and the new frame's block is copied raw from ROM (pointer from `$EF0000`,
+  +1 skips the info byte) in two 64-byte DMAs to word `(s & $E0) | ((s << 1) & $FE00)`, `s = slot * 32`,
+  slot = channel + `$1070` (first animated slot + 128), and to that word `| $100`. At most 10 uploads
+  per pass: after the tenth the remaining channels only count down (`$90A273`) and catch up in the
+  next pass. All timers start at 0, so the first pass advances every channel. Section 2 format:
+  `[channels:1][length:2]`, per channel `[start:1][frames:1][offset:2]`, per frame `[ticks:1][graphic:2]`.
+
+### Lost ticks (CPU load)
+
+`title_dump.lua` writes `ticks.txt`: the number of passes of `$90A1B9` completed before each frame.
+Up to frame 1636 there is one pass per frame (frame 507 has 2, frame F has F - 505). During the
+lightning, the copyright fades and the final fade-out the main loop needs more than a frame: about 41
+passes per 50 frames in 1700-1750, 2000-2150. Then a frame shows the state of the previous pass. A
+probe (`tools/mesen/title_lag_trace.lua`) shows the NMI interrupting the main loop in actor code
+(`$8FA1xx`, `$909DEx`), not in the frame wait `$80858F`: these are real overruns that depend on CPU
+cycles. A reimplementation without a CPU can follow the passes (one per frame) but not predict which
+frames the original drops; comparisons after frame 1636 have to map oracle frame F to pass
+`ticks(F)`.
+
+### Camera and the event script of map 97
+
+The camera moves towards a target held in event-script variables: `$7E242B` (`$2258 + $1D3`) target
+x, `$7E242D` (`$2258 + $1D5`) target y, `$7E242F` (`$2258 + $1D7`) speed (`$10` = one pixel per pass).
+Values in the dumps: x 512 from the start, y 528 until the x target is reached, then 0.
+
+The enter script of map 97 starts at `$93E48C` (`soe.script.enter_script_addr(rom, 97)`; disassembly
+with `soe.script.walk`). Structure:
+
+- `+0000-+000C`: set flags, `IF` on a flag skips the whole intro (`+02F8`).
+- `+0017 SET_TWO D3 01 D5 01 00 42`: camera variables `$1D3 = 0`, `$1D5 = $42` (528 / 8).
+- `+001E MUSIC 06`, then `TP_ENT_SUB` places the boy (`$50`) and the dog (`$51`) off screen.
+- `+0041-+0045`: writes to `$1D7` and `$1D3` (speed and x target).
+- `+004A-+0085`: loop with `YIELD2` until the camera reaches the target; inside, `IF_NOT` on a flag
+  (`85 95 04`) is the Start branch: `FADE_OUT`, `SLEEP $0F`, object state, then to `+02CE`.
+- `+0087-+00C8`: the same for the y pan.
+- `+00CA-+01E8`: the title: `SLEEP $5A`, NPC/object setup (`LOAD_NPC_B`, `SET_SPRITE`), then a loop
+  with three `?DRAW_LIGHTNING` (`$B5`) per pass.
+- `+01E8-+02CE`: `?OP_7SUB` (`$97`) loops (palette fades of the copyright and "Press START"
+  sprites), `SET_SPRITE`, `SLEEP`s.
+
+The operator bytes of the expressions are still undecoded (docs/scripts.md), so the conditions are
+read from the dumps, not from the script.
+
+### Lightning and random numbers
+
+The lightning segments are drawn by `$91CA90` with random offsets from `$80859B`, a 4-byte
+add-with-carry generator over `$0133-$0139`. The seed comes from PPU counters and open bus at reset
+(`$8081A1`); with the Slice-1 oracle setup it is `FA 75 97 EF C8 B9 CD B6` at frame 507. Real hardware
+gives other seeds, so the lightning differs from console to console; a reimplementation has to take
+the seed as a parameter.
+
 ### Timing of the pan
 
 The scroll registers move exactly one pixel per frame: BG1/BG2 HOFS = F - 506 for F = 507-1018
@@ -271,9 +356,8 @@ With an empty SRAM the game skips the title menu and goes straight to the name e
 
 ## Open
 
-- VRAM of the title scene: map graphics as the loader places them (the block DMAs and the
-  `$7F:11A0` upload), the HUD loads, map tile animation (room section 2) with its timing, the tilemap
-  fill at frame 507 and the streaming of rows and columns through the NMI word queue.
+- VRAM from frame 1637: title text written into the BG1/BG2 tilemaps by the lightning, sprite tiles
+  (VRAM `$C000`, `$D400`) through the lists `$15D8`/`$163E`.
 - Sprites and their palettes from frame 1636 (lightning, copyright, "Press START"): actor engine and
   the palette fade of the CGRAM queue.
 - The camera path (start frame 507, one pixel per frame, 512 right, 528 up) is taken from the dump;

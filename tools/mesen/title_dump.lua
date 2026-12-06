@@ -8,6 +8,7 @@
 --   cgram.bin  512 bytes per frame, appended
 --   oam.bin    544 bytes per frame, appended
 --   vram.txt   F and FNV-1a 32 of the 64 KiB VRAM
+--   vram_all.bin  64 KiB per frame from SOE_VRAM_FROM on (analysis only)
 -- At the frames listed in SOE_DUMP (comma separated): f<F>_vram.bin, _cgram.bin, _oam.bin, _wram.bin,
 -- _regs.txt, _shot.png (the image of frame F, taken at its endFrame).
 -- notes.txt: HDMA enables and CPU register writes during active display (both break the
@@ -18,6 +19,7 @@
 --      joined with '+', held for SOE_HOLD frames, default 2).
 local OUT = os.getenv("SOE_OUT") or "assets/dumps/title/"
 local LAST = tonumber(os.getenv("SOE_LAST") or "2300")
+local VRAM_FROM = tonumber(os.getenv("SOE_VRAM_FROM") or "100000")  -- vram_all.bin: full VRAM per frame from here
 local HOLD = tonumber(os.getenv("SOE_HOLD") or "2")
 local CPU = emu.memType.snesMemory
 
@@ -101,6 +103,12 @@ local fRegs = io.open(OUT .. "regs.txt", "w")
 local fCg = io.open(OUT .. "cgram.bin", "wb")
 local fOam = io.open(OUT .. "oam.bin", "wb")
 local fVram = io.open(OUT .. "vram.txt", "w")
+local fVramAll = nil
+-- Game-logic ticks: completed passes of the tile animation $90A1B9 (once per main-loop pass) before each frame.
+-- Under CPU load the main loop misses frames; ticks.txt maps every frame to the number of ticks done.
+local fTicks = io.open(OUT .. "ticks.txt", "w")
+local ticks = 0
+emu.addMemoryCallback(function() ticks = ticks + 1 end, emu.callbackType.exec, 0x90A1B9, 0x90A1B9)
 local pendingShot = nil
 
 local function onStart()
@@ -120,6 +128,11 @@ local function onStart()
   local oam = readMem(emu.memType.snesSpriteRam, 544)
   fCg:write(cg); fOam:write(oam)
   fVram:write(string.format("%d %08X\n", frame, fnv(emu.memType.snesVideoRam, 0x10000)))
+  fTicks:write(string.format("%d %d\n", frame, ticks))
+  if frame >= VRAM_FROM then
+    fVramAll = fVramAll or io.open(OUT .. "vram_all.bin", "wb")
+    fVramAll:write(readMem(emu.memType.snesVideoRam, 0x10000))
+  end
   if dumpAt[frame] then
     local d = OUT .. string.format("f%05d_", frame)
     writeFile(d .. "vram.bin", readMem(emu.memType.snesVideoRam, 0x10000))
@@ -135,7 +148,8 @@ local function onEnd()
   inDisplay = false
   if pendingShot then writeFile(pendingShot .. "shot.png", emu.takeScreenshot()); pendingShot = nil end
   if frame >= LAST then
-    fRegs:close(); fCg:close(); fOam:close(); fVram:close()
+    fRegs:close(); fCg:close(); fOam:close(); fVram:close(); fTicks:close()
+    if fVramAll then fVramAll:close() end
     writeFile(OUT .. "notes.txt", table.concat(notes, "\n") .. "\n")
     emu.stop(0)
   end

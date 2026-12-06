@@ -16,7 +16,6 @@ $421A); and ``--snes.ramPowerOnState=AllZeros``, so power-on RAM is not random.
 from __future__ import annotations
 
 import os
-import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -27,8 +26,8 @@ ROOT = Path(__file__).resolve().parents[1]
 DUMP_LUA = ROOT / "tools" / "mesen" / "title_dump.lua"
 
 # Checkpoints dumped in full by `dump` (VRAM, CGRAM, OAM, WRAM, registers, screenshot).
-CHECKPOINTS = (30, 54, 64, 100, 150, 200, 250, 300, 308, 388, 389, 400, 508, 509, 516, 523, 600, 1000, 1300,
-               1560, 1650, 1700, 1750, 1880, 1950, 2050, 2112, 2200, 2300)
+CHECKPOINTS = (30, 54, 64, 100, 150, 200, 250, 300, 308, 386, 387, 420, 500, 506, 507, 508, 522, 600, 1000, 1018, 1300,
+               1546, 1600, 1636, 1700, 1800, 1884, 2000, 2121, 2300, 2500, 2600, 2700)
 
 # Frames that depend on CPU time rather than data (measured with Mesen2 2.1.1, cold boot, no input).
 FIRST_NMI = 4          # first frame with the NMI copy of the shadow registers
@@ -138,21 +137,10 @@ SWITCHES = ["--doNotSaveSettings", "--snes.ramPowerOnState=AllZeros", "--snes.po
 def run_mesen(lua: Path, env: dict, timeout: int = 900, controller: bool = True):
     """soe.mesen.run with SWITCHES (see module docstring); controller=False runs Mesen's plain setup."""
     from . import mesen
-    if not controller:
-        return mesen.run(lua, env=env, timeout=timeout)
-    orig = subprocess.run
-
-    def with_switches(cmd, **kw):
-        return orig(cmd[:3] + SWITCHES + cmd[3:], **kw)
-
-    mesen.subprocess.run = with_switches
-    try:
-        return mesen.run(lua, env=env, timeout=timeout)
-    finally:
-        mesen.subprocess.run = orig
+    return mesen.run(lua, env=env, timeout=timeout, args=SWITCHES if controller else None)
 
 
-def dump(out: Path, last: int = 2300, frames=CHECKPOINTS, inputs: str = "") -> int:
+def dump(out: Path, last: int = 2750, frames=CHECKPOINTS, inputs: str = "") -> int:
     out.mkdir(parents=True, exist_ok=True)
     env = {"SOE_OUT": str(out).replace("\\", "/").rstrip("/") + "/", "SOE_LAST": str(last),
            "SOE_DUMP": ",".join(map(str, frames)), "SOE_INPUT": inputs}
@@ -202,7 +190,7 @@ def main(argv: list[str]) -> int:
                         f"c23={e.colors23}\n")
         return 0
     if len(argv) >= 2 and argv[0] == "dump":
-        return dump(Path(argv[1]), int(argv[2]) if len(argv) > 2 else 2300, inputs=os.environ.get("SOE_INPUT", ""))
+        return dump(Path(argv[1]), int(argv[2]) if len(argv) > 2 else 2750, inputs=os.environ.get("SOE_INPUT", ""))
     if len(argv) >= 2 and argv[0] == "verify":
         return 0 if verify(Path(argv[1]), rom) else 1
     print(__doc__)

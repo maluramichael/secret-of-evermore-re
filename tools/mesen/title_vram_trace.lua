@@ -12,7 +12,9 @@ local vmadd, vmain, cgadd = 0, 0x80, 0
 local log = {}
 local function on() return frame >= FROM and frame <= LAST end
 local function cpu(a) return emu.read(a, CPU) end
-local function L(s) if on() then log[#log + 1] = string.format("F %d ", frame) .. s end end
+local inDisplay = false
+-- "F <n> D" = during the display of frame n (visible from n+1), "F <n> V" = in the vblank after frame n.
+local function L(s) if on() then log[#log + 1] = string.format("F %d %s ", frame, inDisplay and "D" or "V") .. s end end
 
 local function onReg(addr, v)
   local r = addr & 0xFFFF
@@ -60,6 +62,7 @@ local function onDma(addr, val)
 end
 
 local function onStart()
+  inDisplay = true
   local st = emu.getState()
   frame = st["ppu.frameCount"] or st.ppu.frameCount
   if frame > LAST then
@@ -76,3 +79,4 @@ for _, base in ipairs({0x00, 0x80}) do
   end
 end
 emu.addEventCallback(onStart, emu.eventType.startFrame)
+emu.addEventCallback(function() inDisplay = false end, emu.eventType.endFrame)
