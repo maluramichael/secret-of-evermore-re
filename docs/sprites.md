@@ -396,6 +396,31 @@ action tables and scripts are not mapped. Two extraction routes are documented:
 Common pitfall: walking a sprite block chain sequentially (next block = offset + bytes
 consumed) desynchronizes after a few blocks.
 
+## Title scene sprites (map 97)
+
+Notes for reimplementing the sprites of the title scene (frames 1636 on, oracle numbering of docs/title.md).
+Everything here goes through the normal actor path; the title has no sprite code of its own.
+
+- Transfer: the NMI handler `$80823E` uploads sprite tiles only while `$0F3C` = 0 and `$D9` != 0: the list
+  `$15D8` (32-byte DMAs from `$7E6C91`, 8x8 path) and `$163E` (2 x 64 bytes from `$7E72D1`, 16x16 path),
+  then the OAM shadow `$7EAC42` (544 bytes). Tiles land at VRAM `$C000` and up (the OBJ base), assigned
+  by the slot allocator above, so tile numbers in OAM are not stable between frames.
+- Composition: every actor is drawn by `sprite_compose` (`$809032`) from its metasprite (format above).
+- Lightning: script opcode `$B5` (`$8CEC1C`, 8 expressions) calls `$90DCE3`; the bolts are actors with
+  random offsets (`$80859B`, see docs/title.md "Lightning and random numbers"). Palette rows 12-13 come
+  from bank `$90` from frame 1636.
+- Copyright and "Press START" are actors loaded by `LOAD_NPC_B` (`$BA`) and animated with `SET_SPRITE`
+  (`$78`); their fades are script opcode `$97`.
+- Opcode `$97` (`$8CE8B2`), 7 expressions p1..p7: for colours p6 .. p6 + p7 of the palette buffer
+  `$7E6187` it writes each colour with its red, green and blue channel plus p1, p2, p3 (clamped to 0-31)
+  to `$7E65F1` and queues one CGRAM DMA (`$8085FA`, X = 2 * p7) from there. p4 and p5 go to `$12`/`$04`
+  for `$90D36F`, which runs once per colour (not traced). `$0F3E` is held non-zero meanwhile. The title
+  script steps p1-p3 every second pass (`YIELD2` loops), which gives the fades of docs/title.md
+  (copyright in at 1862-1884, out at 2037-2059, "Press START" in at 2099-2121).
+- Timing: the actors start in the passes where the map-97 script runs these opcodes; re-evermore
+  `engine/script` runs that script tick for tick like the original (docs/scripts.md, "Interpreter"), so a
+  sprite engine can take the opcode calls as its input.
+
 ## Open points
 
 - Names of action groups 0-4, 8, 11-17; the code that computes the action-table index.
@@ -435,3 +460,38 @@ consumed) desynchronizes after a few blocks.
 | 16x16 sprite block table | `$EE0000` | `0x2E0000` |
 | boy in-game palette | | `0x10AD70` |
 | OAM shadow | `$7EAC42` | WRAM |
+
+## Actor chain and display-list order (verified)
+
+Verified by re-evermore's rebuild (`engine/sprite/actor.cpp`): from the entity chain in each WRAM dump it produces
+exactly the compose calls of the game, in order, at all 56 slice checkpoints with actors (see oam.md
+"Verification").
+
+- Render pass `$CFC5B3`: entities from the chain head `$3DDF`, next pointer at +$5E. Per entity `JSR ($CFC5AD,X)`
+  with X = +$82: 0 = draw (`$CFC65A`), 2 = position only (`$CFC6EF`, nothing drawn), 4 = position plus own routine
+  `$8FC801` with X = +$86 (not seen in the slice). Opcode `$52` clears +$82.
+- `$8FC708` (Y = entity) computes the node inputs; it returns with A = 0 (not drawn) when
+  `((+$3C ^ $0800) & $0F00) == 0` or when the key leaves the range below.
+  - `$06/$07`: base `$CC30` if `+$10 & $0400` and `$23C1 != 0`; otherwise with v = +$3C, level l = `+$18 & $30`,
+    t = `v & $30`: l == t: `$CC30` if `v & $1000`, else `$CC20` if `((v ^ $0400) & $0F00) != 0`, else `$FC20`;
+    l < t: `$CC30`; l > t: `$CC20`. Then ORed with +$0C, or with `$0200` when +$0C is 0 (mask `$CE`).
+  - Screen position: `$02 = +$1A - $59`, `$04 = +$1C - $5B`; for level 0 in scroll mode 2 (`$7E241F`) relative to
+    BG1 instead: `+$1A - $010E`, `+$1C - $0110 + 1`.
+  - Key `$08 = ((l ^ $30) << 1) + $40 + $04 + $80`, invalid (not drawn) if `((l ^ $30) << 1) + $40 + $04` has any
+    of bits 9-15 set; also stored to +$84.
+- `$CFC662`: layer 1 (+$09..+$0B) if bytes +$0A/+$0B are not both 0 and +$12 bit 14 is clear, key `$08 - 10`;
+  layer 2 (+$06..+$08) if +$07/+$08 are not both 0 and +$12 bit 15 is clear, key `$08`. Height +$1E: negative =
+  no layer-2 node; positive moves it up by `+$1E >> 4` pixels, and from `$23C5` on (signed compare) the attribute
+  word becomes `($06 & $CFFF) | $0030`.
+- Insert `$809609`: nodes are doubly linked, +0 = next lower key, +2 = next higher key. 17 anchors at
+  `$50A7 + 8 * i` (+6 = per-bucket shortcut to the last inserted node, reset to the anchor itself) separate 16
+  buckets by key bits 6-9. The search from the shortcut compares signed downwards and unsigned upwards, so it never
+  crosses an anchor; inside a bucket keys ascend and a new node goes above all nodes with the same key.
+- Walker `$8096BA`: starts at the word in `$5127` (the last anchor's link to lower keys) and follows +0, so it
+  draws from the highest key down; a node with key bit 15 set is an anchor (`$FFFF`) or the end (`$FFFE`). Result:
+  sorted by bucket, then key, both descending; equal keys in reverse insertion order (for keys below `$8000`).
+
+Entity fields used here, in addition to the table above: +$0C attribute word (palette bits, mask extension), +$10
+(bit 10: priority 3 while `$23C1` is set), +$18 bits 4-5 level, +$1E height, +$3C visibility (bits 8-11, `$8` =
+hidden) and level/priority bits, +$82 draw kind, +$84 last sort key, +$86 argument of draw kind 4.
+

@@ -23,6 +23,9 @@ them against the Europe ROM.
 - Opcode semantics: names follow SoEScriptDumper. Some opcodes are marked as untraced
   there; they carry a `?` below. Their lengths are still verified, so disassembly stays in
   sync.
+- Interpreter (dispatcher, slots, runner, expressions, the opcodes of the title script):
+  traced from the code, see "Interpreter" below. re-evermore `engine/script` reimplements it
+  and runs the enter script of map 97 tick for tick equal to a Mesen trace (2057 ticks).
 - Text references and map warps resolve for every occurrence (756 text opcodes, 525 warps).
 
 ## Locating scripts
@@ -78,8 +81,8 @@ Each byte is one of:
 | `$03-$0E` | operator with a 2-byte argument | 2 |
 | `$00`, `$14-$2C`, `$54-$5C` | operator without argument | 0 |
 
-The semantics of the operator bytes are not decoded in this repo. Reference:
-`soe/script.py::parse_sub`.
+The `$60-$6F` constants and the operator semantics are in "Interpreter, expressions" below.
+Length reference: `soe/script.py::parse_sub`.
 
 ### Special-length opcodes
 
@@ -268,6 +271,157 @@ The names `..._2258` and `..._2834` presumably refer to WRAM bases `$7E2258` and
 used as flag and variable storage. This comes from the names only and is not verified
 here (see [memory-map.md](memory-map.md)).
 
+## Interpreter
+
+Traced from the Europe ROM (bank `$8C`). Verified by re-evermore `tests/test_script.cpp`: the enter script
+of map 97 (title scene, `$93E48C`) runs in the reimplementation with the same script variables, flags
+`$488-$4DF`, camera and slot state as a Mesen trace in every one of its 2057 main-loop passes, and ends in
+the same pass (trace: `tools/mesen/title_script_trace.lua`, see docs/title.md).
+
+### Main loop and runner
+
+One main-loop pass (`$8EE417`) increments the 32-bit tick counter `$0B19/$0B1B`, then calls the runner
+`$8CD3E2` (guarded by `$1438`), later the fade step `$8EE5AE` and, inside `$90983E`, the camera mover
+`$909E98`.
+
+The runner walks the slot list `$2F28` (2-byte slot addresses, 0-terminated; `$86` = byte length of the
+list). For each entry it sets `$7E` = slot, `$80` = list index and jumps through the state table `$8CD40E`
+on slot+3. After the slot it continues at `$80 + 2`; opcodes that change the list adjust `$80`.
+
+Slots: `$28FC + n * $4F`, 20 of them, allocated first-free by `$8CD2FD` (no upper bound check).
+
+| Offset | Meaning |
+|---|---|
+| +0 | PC, 24 bit |
+| +3 | state: 0 free, 2 run, 4 sleep, 6 wait for event bits, 8 wait for `$2429` to change, `$0A` wait for a map object, `$0C` wait for the camera to stop |
+| +5/+7 | wake time (state 4, 32 bit) or wait value |
+| +9 | event bits (state 6); also read by expression `$54` |
+| +B | calling slot (0 = none) |
+| +D | entity of the script (expression `$2E`); its field +`$3E` counts the scripts holding it |
+| +F..+4E | locals; +F..+22 are copied from the argument words `$0E82-$0E94`, which are then cleared |
+
+States (`$8CD40E`): 2 runs at once. 4 (`$8CD41C`) runs when `$0B19 - wake` is not negative (32-bit).
+6 (`$8CD42F`) runs when `+5 & +9` is non-zero and clears those bits in +9. 8 (`$8CD441`) runs when
+`$2429 != +5`. `$0A` (`$8CD46B`) runs when `$1080,X == $10D0,X` with X = +5 (target and state of a
+section-3 map object, see maps.md). `$0C` (`$8CD44A`) compares the low bytes of `$BF/$C1` with +5/+6: equal
+runs, otherwise it stores them and waits another pass.
+
+Running a slot (`$8CD47B`): state = 2, `$82-$84` = PC, then the dispatcher `$8CD48B`:
+`LDA [$82]; INC $82; ASL; TAX; JSR ($8CECBE,X)`, repeated while the handler returns with carry set. Carry
+clear ends the slot for this pass; the PC goes back to the slot unless `$83` is 0 (END clears it).
+`INC $82` is 16-bit and never carries into the bank.
+
+Map enter script (`$8CD27E`): pointer from `$93801B + 5 * map` (3 bytes), slot +D = `$0F44`, appended to the
+list. Packed script pointers (`$8CD2FD`): bank = `$93 + (p >> 15)`, address = `(p & $7FFF) | $8000`.
+
+### Control flow and calls
+
+- `$00` END (`$8CD6CA`): state 0, entity reference count -1. With a caller (+B) the caller takes the slot's
+  place in the list and runs next in the same pass; otherwise the list closes up.
+- `$04` SKIP: target = end of instruction + signed word. `$05` SKIP_BACK: target = instruction start + byte
+  - 256. Leaving `$8000-$FFFF` steps the bank (`$8CD833`).
+- `$08` IF / `$09` IF_NOT: expression, then the skip word; `$08` jumps when non-zero, `$09` when zero.
+- `$07` CALL_ABS24 (`$8CD7E9`): new slot appended to the list (runs later in the same pass), the caller
+  continues.
+- `$29` CALL_ABS24b (`$8CD7B2`), `$A4` CALL_16 (global script id, `$938000 + id + read16($938000)`), `$A5`,
+  `$A6`, `$B3` (relative): the child replaces the caller in the list and runs at once (`$8CD7C3`); END brings
+  the caller back. Relative calls (`$8CD750`) add the offset to the opcode address in packed form with a
+  fixed high word of `$FFFF` plus carry, so the offset only works as a negative number.
+- `$B3` and the other CALL_MULTI forms first read a count byte and that many expressions into `$0E82`
+  (`$8CD6FE`).
+- `$38`/`$3A` YIELD: carry clear, nothing else. `$39`/`$3B` (expression), `$A7` (byte), `$A8` (word):
+  sleep n passes (`$8CD60D`): wake = `$0B19 + n - 1`, state 4; n = 0 continues at once. Because the
+  counter is incremented before the runner, SLEEP 1 and SLEEP 2 both resume in the next pass.
+- `$2E` WAIT_DEST (`$8CD62D`), one expression, always yields: `>= $2000` waits for an entity; with bit 8 for
+  map object `v & $FF` (state `$0A`, only if it is below the object count `$0FB0`); 1 waits for `$2429` to
+  change (if it is not negative); 2 waits for the camera to stop (state `$0C`).
+
+### Variables
+
+- `$0C` SETBIT_2258 (`$8CDC27`): word = bit number, byte `$2258 + (n >> 3)`, mask from `$80A87E` (01, 02,
+  .. 80) or clear mask `$80A886`, set when the expression is non-zero.
+- `$18`/`$19` write the expression as a word to `$2258 + w` / `$2834 + w`; `$1A` to local `+F + b`.
+- `$1B` SET_TWO (`$8CDB54`): two words `$2258 + w1`, `$2258 + w2` get byte1 * 8 and byte2 * 8 (tile to
+  pixel). `$AE` does the same for two locals.
+
+### Expressions
+
+`$8CEE44` reads bytes until one has bit 7 set (`ASL; ROL $8A`), index = byte & `$7F`, jump through
+`$8CF442`. The value lives in `$02` (lo) and `$04` (hi); the result is lo. hi decides whether an lo with
+bit 15 counts as negative in comparisons, multiplication and division. `$29` pushes lo, then hi on the
+CPU stack; binary operators pop the left operand (hi first, which most of them discard) and take the right
+one from `$02/$04`. Index `$00` returns at once without looking at bit 7.
+
+| Index | Meaning | hi afterwards |
+|---|---|---|
+| `$30-$3F` | constant 0-15 | 0 |
+| `$40-$4F` | constant -16..-1 | `$FFFF` |
+| `$60-$6F` | constant 16-31 (`$8CEE7F`) | 0 |
+| `$01`/`$02` | byte, sign-extended / zero-extended | `$FFFF` / 0 |
+| `$03`/`$04` | word | `$FFFF` / 0 |
+| `$05`, `$0A`, `$0F` | bit test in `$2258`, `$2834`, locals (bit number word/word/byte) | 0 |
+| `$06`, `$0B`, `$10` | signed byte from `$2258+w`, `$2834+w`, local | `$FFFF` (also for positive bytes) |
+| `$07`, `$0C`, `$11` | unsigned byte | 0 |
+| `$08`, `$0D`, `$12` | word | `$FFFF` |
+| `$09`, `$0E`, `$13` | word | 0 |
+| `$14` | logical not | unchanged |
+| `$15` | bitwise not | unchanged |
+| `$16` | negate | `$FFFF` |
+| `$17` | multiply (`$8CF24D`): magnitudes, low 16 bits; an operand is negative only with hi != 0 | sign |
+| `$18` | divide (`$8CF2C5`): magnitudes, divisor only 8 bits (WRDIV), divide by 0 gives `$FFFF` | sign |
+| `$1A`, `$1B` | add, subtract (left - right) | right's hi |
+| `$1C`, `$1D` | shift left, right (arithmetic if left hi != 0 and negative); a shift by 0 leaves lo = 0 | left's hi |
+| `$1E`-`$21` | `<`, `>`, `<=`, `>=` as 32-bit signed, hi counts only when lo is negative | 0 |
+| `$22`, `$23` | `==`, `!=` (16 bit) | 0 |
+| `$24`-`$26` | and, or, xor | unchanged |
+| `$27`, `$28` | logical or, and | unchanged |
+| `$29` | push | |
+| `$2A` | random word (`$80859B`) | 0 |
+| `$2B` | random below lo: `(rand * lo) >> 16` (`$8CF097`) | 0 |
+| `$2C` | `$8CAB84` with Y = `$034D` (not traced) | 0 |
+| `$2D` | last loaded entity `$0341`; sets its +`$3E` to 1 if it was 0 | 0 |
+| `$2E` | slot +D | 0 |
+| `$50`-`$53` | boy `$0F40`, dog `$0F42`, controlled character `$0F44`, the other one (`$0F44 ^ $4E89 ^ $4F37`) | 0 |
+| `$54` | slot +9 | 0 |
+| `$55`, `$56` | word / byte at address lo | `$FFFF` |
+| `$57` | controlled character is the dog | 0 |
+| `$58`, `$59` | tick counter low / high word | 0 |
+| `$5A`, `$5B` | menu results (`$8E9FA8`, `$8E9EBE`, not traced) | 0 |
+| `$5C` | entity alive: +`$2A` > +`$76` | 0 |
+| `$19`, `$2F`, `$5D-$5F` | endless loop (`$8CF440`) | |
+
+The random generator `$80859B` rotates and adds four words `$0133/$0135/$0137/$0139` with carry; with
+the oracle setup it is also called one to four times per pass by code outside the script VM, so the VM
+alone cannot reproduce it (title.md, "Lightning and random numbers").
+
+### Opcodes outside the VM (title script)
+
+| Op | Handler | Effect |
+|---|---|---|
+| `$26` | `$8CE007` | if the screen is off or black: camera to the target (`$9094B0`, clamped to the map rectangle `$23E9-$23EF`), brightness 0; then fade to 15 (`$0B83 = $800F`, `$0B8B = 15`) |
+| `$27` FADE_OUT | `$8CDFF9` | `$0B83 = $8000`, `$0B8B = 15` |
+| `$30`/`$31`/`$33` | | sound effect / music (byte) |
+| `$5C` SET_OBJ_STATE | `$8CE1CC` | map object X = expr1 to target expr2 (`$90A372`); immediate with bit 15 or a forced-blank screen |
+| `$83` UPD_LAYERS | `$8CE648` | TM/TS/CGADSUB/CGWSEL from `$0F82-$0F85`; `$0B29` = flag `$497` |
+| `$2A`, `$43`, `$78`, `$97`, `$9B`, `$B5`, `$BA`, `$C0` | | entities, colour fade (`$97`), lightning (`$B5`); all continue (carry set) in the title script |
+
+Fade step (`$8EE5AE`): the low byte of `$0B83` is capped at `$0B8B`; while bit 15 of `$0B83` is set and
+`$0106` bit 7 is clear, `$0106` moves one step toward the target per pass; at the target `$0B83` = 0.
+
+Camera (`$909E98`): with `$242B >= 0` the camera `$BF/$C1` moves toward (`$242B`, `$242D`) by `$242F >> 4`
+pixels per pass, the low nibble accumulating in `$0F3A`; when the remaining distance minus one is below the
+step it snaps to the target. `$59/$5B` = camera + shake `$C5/$C7`, clamped to 0..`$08F6/$08F8` (map size
+minus 256 x 224). `$2401-$2407` get the view rectangle. Negative `$242B` follows the character (not traced).
+
+Start and leaving the map loop: at the start of a pass (`$8EE3FB`) a new Start press (`$0104` bit 12) sets
+flag `$495` when flag `$493` is set. After each pass the map loop (`$8EE514`) returns when flags `$493`, `$494`
+and `$495` are all set; on the way out `$8EE563` lowers the brightness one step per frame from its current
+value to 1 and `$8085D8` turns the screen off (`$0106 = $8F`).
+
+Variables at power-on that scripts read: flag `$492` is set when the SRAM holds no valid save
+(`$808B76` after `$8DC663`); variable `$2DD` (`$2535`) = 1 (`$808D15`, meaning unknown; the title script
+tests bits 0 and 1).
+
 ## Variables seen in the title scene
 
 From WRAM dumps of the attract sequence on map 97 (docs/title.md): `$2258 + $1D3` (`$7E242B`) is the
@@ -279,9 +433,8 @@ and waits in `YIELD2` loops until the camera arrives.
 
 - Animation VM, bank `$D0` (dispatcher `$D080D2`, jump table `$D08000`): per-entity
   animation and movement, documented in [sprites.md](sprites.md).
-- An interpreter at `$8CEE44` (`LDA [$82]; INC $82; JMP ($8CF442,X)`) was the most
-  frequently called routine in an emulator call-target trace (about 1300 calls). What it
-  runs is not identified.
+- The expression evaluator at `$8CEE44` (table `$8CF442`) is part of the event script VM,
+  see "Interpreter, expressions".
 
 ## Tools
 

@@ -45,6 +45,11 @@ uv run python -m soe.title verify <out_dir>                # logo schedule vs. t
 re-evermore's `tests/test_title.cpp` reads the dump from `<rom dir>/../title/oracle/`
 (`.local/title/oracle/` of the main working tree).
 
+The script trace for re-evermore's `tests/test_script.cpp` (one line per main-loop pass: camera
+variables, camera, first script slot, flags `$488-$4DF`, RNG) comes from `tools/mesen/title_script_trace.lua`
+with the same switches, written to `<rom dir>/../title/script/script.txt` (`SOE_OUT`, `SOE_LAST`, `SOE_INPUT`
+like `title_dump.lua`). The interpreter itself is documented in [scripts.md](scripts.md), "Interpreter".
+
 Input: a portable Mesen2 2.1.1 setup whose `settings.json` has no `Snes` section has no controller
 in port 1, and `emu.setInput()` silently does nothing (`$4218` and the game's `$0EC8` stay 0).
 Mesen applies `--a.b=value` switches to its config (`ConfigManager.ProcessSwitch`); `soe.title`
@@ -346,6 +351,13 @@ Probed with `tools/mesen/title_probe.lua` (`SOE_INPUT`, button held for 2 frames
 | copyright (frame 1950) | Start | no immediate effect; the copyright runs out, and as soon as "Press START" is fully shown (2125) the screen fades out (2125-2138) and the name entry follows (fade-in from 2241): the press is acted on later |
 | "Press START" (frame 2200) | Start | fade out after 4 frames (2204-2217), black until 2319, name entry fades in (2320-2334) |
 | "Press START" (frame 2200) | A or B | none |
+
+How Start works: at the start of every main-loop pass (`$8EE3FB`) the game sets flag `$495` (`$22EA` bit 5)
+when flag `$493` is set and Start is newly pressed (`$0104` bit 12). The enter script of map 97 sets `$493`
+first thing and tests `$495` in its pan loops (`IF_NOT 85 95 04`): during the pan it fades out, stamps the
+title text (map object 0 to state 13), moves the camera to (512, 0) at 16 pixels per pass, shows the copyright
+and ends; later it tests `$495` only after the copyright, so a press during the lightning or the copyright takes
+effect there. Verified tick for tick for a press at frame 700 (re-evermore `tests/test_script.cpp`).
 
 Without input "Press START" stays until about frame 2596 and then fades out on its own (what follows
 was not recorded).
