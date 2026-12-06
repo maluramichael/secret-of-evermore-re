@@ -16,3 +16,4 @@ conventions.
 - [methodology.md](methodology.md): how the formats were found, corrected assumptions, verification practice.
 - [labels.md](labels.md): named routines and data labels.
 - [combat.md](combat.md): the first fight (German): hit and damage rules, bazooka, enemy AI, HUD, sound, build packages.
+- [ring-menu.md](ring-menu.md): the ring menu (German): opening, rings and entries, animation, pages, sound, build packages.
