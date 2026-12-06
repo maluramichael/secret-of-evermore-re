@@ -405,13 +405,17 @@ header (13) | step-on triggers [len:2] | B triggers [len:2] | palette families [
   this was the "map 24 divergence". The four remaining differences on map 24 are cells an object
   stamps at runtime.
 
-Verified against Mesen2 dumps of the game's own loader: maps 16 and 56 match in grid, all stamps, all
-seven palette rows and all CHR tiles of the graphics slots; maps 1, 24 and 97 match except for
-palette cycles, animated tiles and object stamps that change at runtime. All 127 rooms parse.
+Verified against Mesen2 dumps of the game's own loader with `tools/verify_rooms.py`: all 127 rooms
+match in grid and all stamps. Maps 24, 71 and 104 have 4, 4 and 6 cells that the entry scripts point
+at another stamp of the same room (door and collision states); the verifier counts these as
+"patched". Dump timing matters: 180 frames after the loader entry, 18 maps show more patched cells
+(up to 246 on map 70) that are gone at 60 frames, so later scripts keep editing the grid. CHR and
+palette rows differ on some maps only in animated slots and cycled colours at dump time; a few maps
+(2, 3, 28, 41, 45, 107) have 4 differing CHR tiles outside the animation slots, not yet explained.
 
 ## Open points
 
-- Byte-exact comparison of all 127 rooms against emulator dumps (5 checked so far).
+- CHR and palettes exactly at loader return (dump hook on the loader's RTS instead of a frame delay).
 - The in-game routine of the 16-mode tile codec.
 - Header bytes `+0x00`, `+0x01`, `+0x08` to `+0x0C`.
 - Collision values `0x1-0xE` and the upper bits of record word 2.
