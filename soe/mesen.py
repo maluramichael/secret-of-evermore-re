@@ -3,12 +3,14 @@
 Every emulator run goes through run(): it holds a machine-wide lock (a locked file next to the Mesen
 executable), so parallel tools or agents queue instead of starting several emulators at once, and it
 runs Mesen without a window and at below-normal priority, because the machine is used for other
-things at the same time.
+things at the same time. Each run sits in a Windows job object with a hard memory cap (default 3 GB,
+SOE_MESEN_MEM_MB), so a runaway script cannot fill RAM and the page file.
 
     uv run python -m soe.mesen <script.lua> [timeout_s]      # ROM from SOE_ROM or the repo root
 """
 from __future__ import annotations
 
+import ctypes
 import msvcrt
 import os
 import subprocess
@@ -25,6 +27,35 @@ def exe() -> Path:
     if not e:
         raise RuntimeError("MESEN is not set: set it to the path of the Mesen2 executable")
     return Path(e)
+
+
+def _memory_job():
+    """Job object with a per-process memory cap that kills its processes when the handle closes."""
+    from ctypes import wintypes as w
+
+    class Basic(ctypes.Structure):
+        _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                    ("LimitFlags", w.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                    ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", w.DWORD),
+                    ("Affinity", ctypes.c_size_t), ("PriorityClass", w.DWORD), ("SchedulingClass", w.DWORD)]
+
+    class Io(ctypes.Structure):
+        _fields_ = [(n, ctypes.c_uint64) for n in ("r", "w", "o", "rt", "wt", "ot")]
+
+    class Extended(ctypes.Structure):
+        _fields_ = [("Basic", Basic), ("Io", Io), ("ProcessMemoryLimit", ctypes.c_size_t),
+                    ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                    ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateJobObjectW.restype = w.HANDLE
+    job = k32.CreateJobObjectW(None, None)
+    info = Extended()
+    info.Basic.LimitFlags = 0x100 | 0x2000          # PROCESS_MEMORY | KILL_ON_JOB_CLOSE
+    info.ProcessMemoryLimit = int(os.environ.get("SOE_MESEN_MEM_MB", "3072")) * 1024 * 1024
+    if not job or not k32.SetInformationJobObject(w.HANDLE(job), 9, ctypes.byref(info), ctypes.sizeof(info)):
+        raise OSError(ctypes.get_last_error(), "could not create the Mesen memory job")
+    return k32, job
 
 
 def run(lua: Path | str, env: dict | None = None, timeout: int = 240, rom: Path | str | None = None,
@@ -44,11 +75,24 @@ def run(lua: Path | str, env: dict | None = None, timeout: int = 240, rom: Path 
                 break
             except OSError:
                 time.sleep(0.5)
+        k32, job = _memory_job()
         try:
-            return subprocess.run([str(mesen), "--testRunner", "--noAudio", *(args or []), str(rom), str(lua)],
-                                  env=dict(os.environ, **(env or {})), capture_output=True, timeout=timeout,
-                                  creationflags=subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS)
+            cmd = [str(mesen), "--testRunner", "--noAudio", *(args or []), str(rom), str(lua)]
+            proc = subprocess.Popen(cmd, env=dict(os.environ, **(env or {})), stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE,
+                                    creationflags=subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS)
+            if not k32.AssignProcessToJobObject(ctypes.c_void_p(job), ctypes.c_void_p(int(proc._handle))):
+                proc.kill()
+                raise OSError(ctypes.get_last_error(), "could not put Mesen into the memory job")
+            try:
+                out, err = proc.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.communicate()
+                raise
+            return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
         finally:
+            k32.CloseHandle(ctypes.c_void_p(job))
             lock.seek(0)
             msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
 
