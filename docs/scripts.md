@@ -428,13 +428,14 @@ main-loop passes (`$8EE3EF` with the runner locked by `$1438`); the slot resumes
 | `$55` CLEAR_TEXT | `$8CDD71` | `$8CB1AC`: waits one frame, `$0B2B &= $7FFF`, struct `+$2A` = 0, window and border on BG3 set to `$03FF` |
 | `$58`/`$59` | `$8CE088`/`$8CE075` | volume step `$9B` = `$10`/`$F0`, then one step of `$8C89B7` (also called once per pass): `$9A += $9B`, APU command `$28` with `$9A`; at the top `$FF` and stop; at the bottom APU commands `$1A`, `$1C` (`$8000`), then `$9A` = the APU counter and command `$28` with `$1C` in the high byte |
 | `$74`-`$77` | `$8CE2E0`-`$8CE302` | expr = figure: `+$22` = 0 (`$74`), 8 (`$75`), `$0C` (`$76`), 4 (`$77`) |
+| `$78` SET_SPRITE | `$8CE4B1` | figure (expr), action word, kind (expr). A hidden figure below `$4E89` (`+$2A` = 0) takes it only with `$23D9` set and `+$10` bit 3 clear; `$23D9` = 0. `+$2E = $0400`, `+$10 = (+$10 or $40) and $DFFE`, `+$12 and= $FCFF`; kind (table `$8CE501`): 2/4 set `+$12` bit 9/8, 6 sets `+$10` bit 13, 8 clears `+$01-$04`, `$0A` sets `+$10` bit 0. Animation entry: action >= 0 from `$C442D2` + action, else from the figure type (`$8E0032` + `+$60` + action and `$7FFF`); `$908124` adds a facing offset (bank word bit 15: 2 * `+$22`, bit 14: table `$90815B`) and restarts the script (`$90817B`) unless it already runs |
 | `$80` UNHIDE_TEXT | `$8CE604` | `$0B2B &= $7FFF`; if a message count remains, `$8CC92B` rebuilds the message window |
 | `$82` | `$8CE610` | TM/TS/CGADSUB/CGWSEL from `$235B-$235E`; `$0B29` as `$83` |
 | `$91` | `$8CE051` | like `$26`, then brightness = expr and 15 at once |
 | `$97` | `$8CE8B2` | colour fade: r, g, b add, factor, target colour, first, count (exprs). From the palette buffer `$7E6187` per channel (c*(256-f)+t*f)>>8 (factor 0: copy, >= 256: target, `$90D36F`), then the adds clamped to 0-31 (blue checks only the sign: overflow past `$7FFF` gives 0), into CGRAM (`$8085FA`). A mixed colour costs about 2.4 scanlines, a copied one about 1 (tools/mesen/intro_cost_watch.lua) |
 | `$A3` CALL_SUB | `$8CD789` | entry byte*3 of the table at `$938000` + [`$938008`] + [`$938000`]: subscript replacing the caller in the list |
 | `$A9` | `$8CEAEB` | expr = figure, expr = value: 0-`$0E` facing `+$22`, else set or clear bits in `+$10`/`+$12`/`+$14` (table `$8CEAF9`) |
-| `$BA` LOAD_NPC_B | `$8CE0DA` | type, x, y bytes: figure from the free list `$3DE3` (record from `$8EB55A` + 2*type), in front of the used list `$3DE1` and draw chain `$3DDF`, at x*8, y*8, `$0341` = figure |
+| `$BA` LOAD_NPC_B | `$8CE0DA` | type, x, y bytes: figure from the free list `$3DE3` onto the used list `$3DE1` (record from `$8EB55A` + 2*type, `$8FB045`/`$8FB055`: fields from the record in bank `$8E`, level from the collision word of the cell in `$7F:0000`), placed (`$8FC279`), then shown (`$8FC3A4`: with `+$10` bits 4-6 moved to the front of the draw chain `$3DDF`, animation from record + `$32`) and its OBJ palettes requested (`$90CD19`); `$0341` = figure. The map loader resets the lists with `$8FB1DA` |
 | `$C0` | `$8CDF0E` | `$2A` for boy and dog |
 
 Fade step (`$8EE5AE`): the low byte of `$0B83` is capped at `$0B8B`; while bit 15 of `$0B83` is set and
