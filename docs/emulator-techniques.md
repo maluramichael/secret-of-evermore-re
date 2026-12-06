@@ -243,6 +243,20 @@ the Mesen2 GUI.
   `(port, input)` order. When input matters, confirm it arrives by reading the
   auto-joypad register `$4218` through `snesMemory`
   (`tools/mesen/trace/inp_test.lua`).
+  Verified with Mesen 2.1.1 headless (`tools/mesen/slice_oracle.lua`): only
+  `(input, port)` reaches the game, and only when port 1 has a controller. The
+  portable `settings.json` used for `--testRunner` has none, so pass
+  `--snes.port1.type=SnesController`. Without both, button presses from
+  `map_hijack.lua`, `spc_rip.lua`, `anim_capture.lua` and the `(0, b)` trace
+  scripts never arrive; their map loads come from the attract demo.
+- Mesen's default RAM power-on state is random, which shifts the boot sequence
+  by a frame between runs. `--snes.ramPowerOnState=AllZeros` makes runs
+  reproducible. At maximum speed (always on in `--testRunner`) the PPU skips
+  rendering frames on a wall-clock timer, so screenshots differ between runs
+  even when all memory is equal; `--snes.disableFrameSkipping=true` renders
+  every frame. `emu.takeScreenshot` reads the asynchronous video decoder;
+  `emu.getScreenBuffer` (256x239, visible rows 7..230) reads the PPU buffer
+  directly. `--testRunner` stops after `--timeout=<s>` (default 100 s).
 - A phase table (button set plus frame count per phase: stand, walk up/right/
   down/left, run in each direction) drives the player through every animation
   while the script records OAM, CGRAM and the actor's current metasprite pointer
