@@ -183,6 +183,11 @@ probably neighbouring blocks.
 5. Next line: x = margin, y += font height + `$08`. If `height * 8 - font height < y`, the box is
    full: wait for a button, clear, go on.
 
+A direct call of `$8CA761` with `0A` (not through the layout, used by the load menu) goes to `$8CA8BC`:
+x = margin, `LDA $0B3D / CLC / ADC $08 / ADC $02`. There is no CLC before the second add, so with a negative
+line gap the carry of the first add counts: gap -1 moves y by 12, not 11. `$0B3D` is the font height (byte 0
+of the font header, stored by `$8CA144`).
+
 ### Glyph blitter `$8CA960`
 
 For each glyph column and each row: `v = byte << (8 - (x & 7))` (16 bits: high byte into the tile
@@ -206,6 +211,8 @@ blitter directly.
 | name entry | `$0379` | 5, 2 | 13x2 | `$0E80` | 0 | 2 | 1 | 0 | yes | the name |
 | name entry | `$03A5` | 9, 2 | 28x8 | `$1100` | 0 | 4 | 1 | 0 | yes | grid, 18 columns |
 | name entry | `$0435` | 19, 2 | 28x6 | `$1880` | 0 | 4 | 1 | 0 | yes | `$C5:207A` |
+| load menu | `$034D` | 2, 2 | 28x2 | `$0C00` | 0 | 3 | 0 | 0x10 | yes | `$C5:21F7` "New Game" |
+| load menu | `$0379`, `$03A5`, `$03DD`, `$0409` | 7 / 12 / 17 / 22, 2 | 28x3 | `$0EA0`, `$1140`, `$13E0`, `$1680` | 0 | 0 | -1 | 0 | yes | slot 0-3 |
 | intro credits | `$034D` | 4, 4 | 24x20 | `$0C00` | 4 | 4 | 0 | 0 | no | 418-421 (titles font 1) |
 | intro "Podunk, U.S.A." | `$034D` | 10, 4 | 24x6 | `$0C00` | 4 | 4 | 0 | 0x10 | no | 494, 495 |
 | intro subtitles | `$034D` | 21, 6 | 20x6 / 22x7 | `$0C00` | 4 | 4 | 0 | 0 | no | 498-505 |
@@ -213,6 +220,32 @@ blitter directly.
 
 Space 4 and gap 1 everywhere. The name entry text is on BG2 in mode 4, the intro text on BG3 in
 mode 1; both use the map at word `$0800` and palette 0.
+
+### Name entry and load menu screens
+
+Both screens are built on `$808CAD`: font 0 (`$8CA144`, X = 0), window system `$8CAED7` (tiles `$3FE`/`$3FF`,
+text colors `$C4:24E4`, window pattern 0 at word `$0B80`), menu screen `$8CBB0A` (mode 4, BG1 8bpp background
+`$C4:25B4`/`$C4:3634` with colors `$C4:35B4` at 32, border tiles `$C4:2534` at word `$1F80`, border colors
+`$C4:252C` at 8). Borders go into the tilemap mirror `$7F:C800` (`$8CBA0E`, entries `$0BF0 + part`), which
+`$8CB397` uploads (0x700 bytes, map rows 0-27).
+
+- Name entry (`$8D8000`, input `$8D824F` / `$8CBBE4`): see the four windows above. Key repeat `$808838`: a new
+  press acts at once, a held one after 15 frames, then every 5. Left/right step through the 72 cells with wrap,
+  up/down by 18. B enters the character under the cursor (`7F` deletes, `7E` finishes), Y deletes, START
+  finishes. Sounds (`$8C8662`): `03` move, `40` character, `3F` delete, `12` finish. Finishing with an empty name
+  flashes the screen (`$8CBF53`, mosaic `$2106` = `1F 2F 3F 4F 5F 4F 3F 2F 1F 00`, one step per frame) and
+  goes on. A character is only added while its glyph still fits the line of the 13x2 window (`$8CBD6E`), so
+  the maximum length depends on the glyph widths (16 in the test: "G" and 15 "f").
+  Cursors are sprites: metasprites `$CD:335A` (grid, four 8x8 parts) and `$CD:3353` (name, one 16x16 part,
+  blinking 16 frames on, 16 off), OBJ palette `$90:A8D2` at color `$B1`. At the title only the boy is named
+  (default `$C5:0711`, empty), then the intro starts. The dog is named later by an event script (script command
+  at `$8CE5A2`, default `$C5:0712`, empty; `$C5:0713` "The Dog" is the title's default for `$7E:2234`).
+- Load menu (`$8DC6B1`, loop `$8DCA9D`, see docs/save.md): text colors `$C4:2524` instead of `$C4:24E4`, five
+  windows and five borders. A valid slot shows its location, at x = `$70` "LV: " and the level (slot +`$09D`),
+  at x = `$A8` "HP: " and HP (+`$06E`), a newline (`$8CA761` with `0A`), the boy's name and at x = `$70` "Exp: "
+  with the experience (+`$09A`, 3 bytes). An empty slot shows "Empty" in color 3 (flag 8). Numbers are
+  formatted by `$80B21F` (BCD, a comma every three digits, "67,890"). The cursor is the border of the chosen line
+  drawn by `$8CBA8C`: the same tiles flipped both ways in reverse order (entries `$CBF7 - part`).
 
 ## Plain strings and name tables
 
@@ -249,8 +282,9 @@ controller, so `emu.setInput` does nothing without it) and `--snes.ramPowerOnSta
 ## Open
 
 - The box-full path (`$8CA72B`) has not occurred in a dump yet.
-- `A1-A8` value insertion is not modelled (the value formatting `$80B37A`/`$80B21F`).
-- The title menu with a save present, the ring menu and the shop and status screens are not
+- `A1-A8` value insertion is not modelled (the value formatting `$80B37A`; `$80B21F` is known, see the
+  load menu).
+- The "Load this game?" screen (`$8DD628`), the ring menu and the shop and status screens are not
   dumped yet.
 - Item names other than weapons, armor and alchemy, and the readers of the weapon and armor
   name fields.

@@ -22,9 +22,9 @@ verified) is:
     script2romaddr(sa) = scripts_start + (sa & 0x7fff) + ((sa & 0xff8000) << 1)
     file_offset(snes)  = snes & ~0xC00000        (HiROM, un-headered)
 
-File offset 0x128000 (= USA scripts_start as a file offset), which an earlier
-text search in ``dialogue.py`` had discarded as a dead end, is exactly this
-script pointer region. The map data pointer table is the same as in
+In the Europe ROM, file offset 0x128000 is the story text pointer table ($92:8000,
+read by $8CD0B8; see docs/text.md), not script data: the Europe scripts start at
+$938000 (file 0x138000). The map data pointer table is the same as in
 ``soe.maps`` (Europe file 0x20FDE4).
 
 ===============================================================================
@@ -49,9 +49,10 @@ Control flow:
   * 0x07/0x29/0xa3..0xa6/0xb0..0xb4 - sub/global/NPC/absolute script call.
 
 Story text: opcodes 0x50/0x51/0x52/0x54/0x7f/0x8c load text via
-``addr = 0x91d000 + word``. 0x91d000 is the text pointer table (file 0x11d000,
-3 bytes/entry). So **text ID = word // 3**, resolved against
-``assets/text/dialogue.json`` (via ``soe.dialogue``, 3002 entries). Verified:
+``addr = 0x928000 + word`` in the Europe ROM (US: 0x91d000), the text pointer table
+($92:8000, file 0x128000, 3 bytes/entry, 3080 entries; $8CD0B8 does LDY #$8000 with
+bank $92). So **text ID = word // 3**, resolved against
+``assets/text/dialogue.json`` (via ``soe.dialogue``). Verified:
 e.g. map 0x38 SHOW TEXT 0x063f -> dialogue[533].
 
 Map warp: opcode 0x22 CHANGE MAP = ``[x:1][y:1][mapid:2]`` (mapid = low byte).
@@ -79,7 +80,7 @@ REGION = {
     "usa":    {"scripts": 0x928000, "maplist": 0x9FFDE7},
     "europe": {"scripts": 0x938000, "maplist": 0xA0FDE5},   # PAL == DE-Layout
 }
-TEXT_TABLE = 0x91D000            # SNES: story text pointer table (3 B/entry)
+TEXT_TABLE = 0x928000            # Europe text pointer table (3 B/entry); $8CD0B8 uses bank $92, base $8000 (US: 0x91D000)
 
 
 def _consts(rom: Rom) -> dict:
@@ -574,8 +575,8 @@ def _opcode_markdown(stats: dict) -> str:
              "- **0x0A/0x0B/0x8E/0x8F** IF moniez compare +SKIP.",
              "- **0x07/0x29/0xA3-0xA6/0xB0-0xB4** script calls (sub/global/NPC/abs).",
              "", "## Story text (dialogue wiring)",
-             "`0x50/0x51/0x52/0x54/0x7F/0x8C` load text via `addr = 0x91D000 + word`; "
-             "0x91D000 is the text pointer table (3 B/entry) -> **text ID = word//3** "
+             "`0x50/0x51/0x52/0x54/0x7F/0x8C` load text via `addr = 0x928000 + word` (Europe); "
+             "0x928000 is the text pointer table (3 B/entry) -> **text ID = word//3** "
              "-> `dialogue.json`. Verified: map 0x38 `SHOW_TEXT 0x063F` -> "
              "`dialogue[533]`.", ""]
     return "\n".join(rows)

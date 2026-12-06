@@ -165,8 +165,11 @@ class TextWindow:
         if c >= 0xC0:
             c -= 0x39
         if c == 0x0A:
+            # $8CA8BC: LDA $0B3D / CLC / ADC gap / ADC y without a CLC in between, so the carry of the first add
+            # counts (gap -1 moves y by 12, not 11; the load menu relies on it)
+            first = font.height + (self.line_gap & 0xFFFF)
             self.x = self.margin
-            self.y += font.height + self.line_gap
+            self.y = (self.y + first + (first >> 16)) & 0xFFFF
         elif c == 0x09:
             self.x = _tab(self.x - self.margin) + self.margin
         elif c == 0x20:

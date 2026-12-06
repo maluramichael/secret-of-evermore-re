@@ -34,8 +34,16 @@ OFFSETS = {
         "text_plain":     (0x50700, 0x52260),
         "map_names":      (0x2D8000, None),      # records [flag M/m][0x2E][name\0], Europe (US was 0x2C8000)
         # Graphics / font (region-independent)
-        "font_main":      (0x40003, 0x40C02),   # 1bpp, 8 B per 8x8 tile (Europe: 0x40003, verified by alignment search; the Datacrystal US value 0x40002 is wrong here)
+        # Real fonts (found at the font loader $8CA144, table $8C:EAE7, see docs/text.md and soe/fonts.py):
+        # [height][columns] header, 160 glyphs of 12 rows x 2 columns, 160 widths.
+        "font0":          (0x40000, 0x40FA2),   # $C4:0000 dialogue font
+        "font1":          (0x40FA2, 0x41F44),   # $C4:0FA2 narrow font
+        # Old 8x8 reading of the same bytes, kept only because the viewer's glyph map is built on it.
+        # Not a font layout: the glyphs are 12 rows high and 0x40002 (not 0x40003) is the first glyph byte.
+        "font_main":      (0x40003, 0x40C02),
         "font_small":     (0x40C84, 0x41883),
+        # Former "window pattern/border" spans: these lie inside font 1's glyphs and widths, not window data.
+        # Window background tiles are at $C4:1F64.., border tiles at $C4:2534 (docs/text.md).
         "window_pattern": (0x41924, 0x419B3),
         "window_border":  (0x419B4, 0x41E83),
         # Audio (BRR sample banks, region-independent)

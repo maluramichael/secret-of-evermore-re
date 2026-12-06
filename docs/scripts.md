@@ -99,9 +99,11 @@ The semantics of the operator bytes are not decoded in this repo. Reference:
 ## Text and warps
 
 - Story text is inline in the event scripts. Opcodes `$50`, `$51`, `$52`, `$54`, `$7F`
-  and `$8C` load text through `address = $91D000 + word` (`$50` has a leading byte, so its
-  word is the second and third operand byte). `$91D000` (file `0x11D000`) is the text
-  pointer table with 3 bytes per entry, so text id = `word / 3`. Example: map 56 (`$38`)
+  and `$8C` load text through `address = $928000 + word` in the Europe ROM (`$50` has a
+  leading byte, so its word is the second and third operand byte). `$928000` (file
+  `0x128000`) is the text pointer table with 3 bytes per entry, so text id = `word / 3`. The
+  Europe routine `$8CD0B8` loads bank `$92` and `Y = $8000`; the US value `$91D000` (file
+  `0x11D000`) holds tile data in the Europe ROM. Example: map 56 (`$38`)
   contains `SHOW_TEXT` with word `$063F`, which is text id 533. Text format: see
   [text.md](text.md).
 - Opcode `$22` CHANGE_MAP: `[x:1][y:1][mapid:u16]`, map id in the low byte (0 to 126).
@@ -265,6 +267,13 @@ Control-flow summary:
 The names `..._2258` and `..._2834` presumably refer to WRAM bases `$7E2258` and `$7E2834`
 used as flag and variable storage. This comes from the names only and is not verified
 here (see [memory-map.md](memory-map.md)).
+
+## Variables seen in the title scene
+
+From WRAM dumps of the attract sequence on map 97 (docs/title.md): `$2258 + $1D3` (`$7E242B`) is the
+camera target x, `$2258 + $1D5` the target y, `$2258 + $1D7` the camera speed in 1/16 pixel per main-loop
+pass. The enter script of map 97 sets them with `SET_TWO D3 01 D5 01 ..` and `WRITE_W_2258 D7 01 ..`
+and waits in `YIELD2` loops until the camera arrives.
 
 ## Other bytecode interpreters
 
