@@ -369,8 +369,10 @@ Upload: command `$0E` (accepted directly through the table at `$0BA5`) keys off 
 ramps all volumes to 0, sets FLG to `$3F`, copies the loader from `$FE80` (`$61` bytes) to `$0000` and jumps there.
 The loader's last instructions are `MOV $F1,#$B0` (timers off, input ports cleared, IPL ROM on) and `JMP $0700`.
 After every upload the CPU's command counter starts again at 2 (command `$02`). Only the new song's script is
-uploaded; song 0's data stays. From command `$0E` to the driver entry the CPU needs about 1022 master cycles per
-uploaded byte plus 7.5 million (17.7 frames); the exact time varies by up to 0.4 frames with NMI and frame position.
+uploaded; song 0's data stays. From command `$0E` to the driver entry the CPU needs about 1003 master cycles per
+uploaded byte plus 8.53 million (20 frames), fitted to the 16 song changes of entries 4 to 19; the exact time varies
+by up to 0.34 frames with NMI and frame position. Command `$02` follows 41616 to 41628 SPC half-cycles after the
+entry, once (song 23, entry 9) 42127.
 
 The song table has 71 entries (0 to 70); entry 71 points elsewhere. Song 58's script names sources behind the end of
 the 3 MiB ROM (`$F4:0609`, `$FF:0100`); the slice never loads it.
