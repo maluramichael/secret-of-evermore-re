@@ -438,6 +438,34 @@ main-loop passes (`$8EE3EF` with the runner locked by `$1438`); the slot resumes
 | `$BA` LOAD_NPC_B | `$8CE0DA` | type, x, y bytes: figure from the free list `$3DE3` onto the used list `$3DE1` (record from `$8EB55A` + 2*type, `$8FB045`/`$8FB055`: fields from the record in bank `$8E`, level from the collision word of the cell in `$7F:0000`), placed (`$8FC279`), then shown (`$8FC3A4`: with `+$10` bits 4-6 moved to the front of the draw chain `$3DDF`, animation from record + `$32`) and its OBJ palettes requested (`$90CD19`); `$0341` = figure. The map loader resets the lists with `$8FB1DA` |
 | `$C0` | `$8CDF0E` | `$2A` for boy and dog |
 
+### Opcodes of the intro (maps 50, 3, 70)
+
+Traced for re-evermore's intro scene up to the end of the map-70 script (trace tools/mesen/intro_trace.lua equal in
+all 15755 passes). Control blocks and steering: see [movement.md](movement.md), "Control blocks".
+
+| Op | Handler | Effect |
+|---|---|---|
+| `$6C`-`$6F`, `$73`, `$9D` walk | `$8CDE11`-`$8CDE8C` | figure (expr, `$8CF08F`), then the target: `$6C`/`$6E` two bytes = absolute tiles * 8 (the "REL" in the names is wrong), `$6D`/`$6F` two exprs * 16 added to the figure's `+$1A`/`+$1C` (relative), `$73`/`$9D` two exprs in pixels. A figure below `$4E89` with `+$2A = 0` does nothing. `$6E`, `$6F`, `$73` go straight (`$8FAA84`), `$6C`, `$6D`, `$9D` along the trail (`$8FAA33`, not traced) |
+| `$2E` on a figure | `$8CD636` | figure with a motion block `+$6C` whose `$3C18` is this slot: `$3C1A` = `$10`, slot waits for event bit `$10` (state 6, woken by `$8FA893`); else if `+$10` has bits 8 and 6, not `$2001`, and `+$88` = 0: `+$88` = slot, `+$8A` = `$20`, slot waits for bit `$20` (woken by animation opcode `$53`); else it only yields |
+| `$3C` LOAD_NPC | `$8CE0ED` | word = byte offset into `$8EB55A` (not doubled), word = state bits (DP `$08`, bit 15: `$8FDE42`, not traced), x, y bytes; then like `$BA` |
+| `$3D` SET_NPC_TALK | `$8CE14C` | figure (expr), word: `+$66` = word, `+$68` = `$40` |
+| `$79` SET_SPRITE2 | `$8CE557` | `$78`, then if `+$88` = 0: `+$88` = slot, `+$8A` = `$20`, slot state 6 waiting for `$20`, slot `+$09` = 0; always yields |
+| `$8D` SCREEN_SHAKE | `$8CE786` | byte: non-zero `INC $C3`, `$2409 = $240B = 4` (`$90989C`); 0 clears `$C3`, `$C5`, `$C7`, `$C9` (`$909893`). While `$C3` is set, `$9098AA` (in `$90983E` before the camera) draws one random word per pass: `$C5` = high byte of (low byte of the result * (2 * `$2409` + 1)) - `$2409`, `$C7` the same with the high byte of `$0133` and `$240B` (checked against two passes of the original) |
+| `$AD` STORE_2834 | `$8CDB3B` | as `$1B` SET_TWO on `$2834` |
+| `$B5` | `$8CEC1C` | lightning as in the title (effect type `$1A`, record `$90DB19`), also on map 70 |
+| `$BC`/`$BE`/`$C0` | `$8CDF04`/`$8CDF09`/`$8CDF0E` | mask 1/2/3 into `$8CDF1A`: bit 3 the slot's figure (`+$0D`), bit 0 the boy, bit 1 the dog, each held (`$8FCD0D`) |
+| `$BD`/`$BF`/`$C1` | `$8CDEAE`/`$8CDEB3`/`$8CDEB8` | mask 1/2/3 into `$8CDEC4`: the same figures released (`$8FCCE2`, like `$2B`) |
+
+Also needed on these maps: animation opcode `$1F` (`$D08381`): wait = byte 2 + (byte 1 * low byte of a random word)
+>> 8, the carry into the generator is 1 when the opcode has bit 7. Dropping the weapon (`$2441` negative, `$8F9250`):
+the weapon bits of entries 1-13 (`$C5000A`/`$C50026`) cleared, `$235F`, `$2360` = 0, `$23BF` = 1, `$2441` = `$0ABA` = 0.
+CHANGE_MAP's `$8FB33F` before the loader: boy and dog get their standing animation (`$0A58`, `$0AA2`) and `$8FB385`
+(`+$10 = +$10 & $AFBE | $20`, `+$12 &= $2886`, `+$14 &= $F6DF`, several fields 0, `+$66 = $FFFF`, `+$6A`/`+$6C` blocks
+freed), every allocated NPC is freed (`$8FB2CF`, which also frees its `+$6C` block), the effect lists cleared. The loader
+sets the movement bounds `$0F4A = $0E`, `$0F4C = 7`, `$0F4E = width - $0E`, `$0F50 = height - 7` (pixels, `$908FDA`).
+`$8FC3A4` for a new figure without state bits `$70`: shown at once only with a motion block, `$1072 + 2 < $1078`,
+`+$8C` set, or inside the view (`$59`/`$5B`) from -16 to `$10F`; otherwise it stays waiting.
+
 Fade step (`$8EE5AE`): the low byte of `$0B83` is capped at `$0B8B`; while bit 15 of `$0B83` is set and
 `$0106` bit 7 is clear, `$0106` moves one step toward the target per pass; at the target `$0B83` = 0.
 

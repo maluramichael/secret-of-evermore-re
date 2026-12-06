@@ -233,14 +233,45 @@ Drawn when `$0B77` != 0, `$0B29` bit 0 is set and `$2261` bit 1 is clear:
 
 The dog's figure follows when `$2261` bit 0 is clear.
 
+## Control blocks
+
+Six blocks of `$59` bytes at `$3BC9 + X` (X = 0, `$59`, ... `$1BD`), free list head `$3BC7` (link in `$3BC9 + X`),
+holder figure `$3C14 + X`. A figure keeps them in `+$6A` (path), `+$6C` (motion of a script walk) and, boy and dog,
+`+$98` (the trail the partner follows; new game: the dog's). Traced from the code; re-evermore
+`engine/scene/steering.cpp` runs the intro walks equal to the trace.
+
+- Trail: points of 3 bytes (cell x, cell y, level) from `$3BC9 + X`, end pointer `$3BFF + X` (X + 3 = one point),
+  cursor `$3C01 + X`, target cell `$3BF9/$3BFA`, target level `$3BFB`, flags `$3C12 + X` (bit 9 straight to the pixel
+  target `$3C1C/$3C1E`, bits 4-5 "on target", bit 12 near enough within 1 cell).
+- `$8F9866`: motion block for `+$6C` (own, else the free head with `$3C12 = 0` and `$8F98E8`, else the first block
+  whose holder keeps it as `+$6A`, which loses it). `$8F9828` the same for `+$6A` without the stealing.
+- `$8FAA84` (walk ops `$6E`, `$6F`, `$73`): `$3C1A` = 0, `$3C18` = slot, `$8FA75B` (target pixels `$3C1C/$3C1E`,
+  cell `$3BF9` = x>>4 as word, `$3BFA` = y>>4 and `$3BFB` = 0 as bytes, `$3C16` = 0, `$8FA6D4`), `$3C12 |= $0230`,
+  `+$10 |= $20`, `+$78` = 0.
+- `$8F9BC6` (from `$8FCCCA` when `+$6C >= 0`): `+$10 |= $0800`; with bit 9 `$8F9D6E`: facing from the signs of
+  dx/dy (0 N, 2 NE, ... `$0E` NW), the remaining distance (axis, or the smaller of both) becomes `+$64` when below
+  16; at the target `+$64` = 0 and `$8FA893`. Without bit 9 it follows the trail (`$8F9BE4`, not traced).
+- `$8FA784` (after every step, `$8FC2DF`, also at the end of `$8FC279`, for `+$6A`, `+$6C`, `+$98`): bit 9: at the pixel
+  target `$8FA871`. Else: on the target cell/level `$8FA871` (a non-motion block shrinks to the figure's cell); one
+  point only: `$8F98E8`; same cell as point 0: nothing; on point 1: drop point 0 (`$8F9DFA`, MVN) and move the cursor
+  back; else point 0 steps one cell toward point 1, and if that is the figure's cell it becomes the cell with the
+  figure's level; otherwise `$8F9E74` checks the way (jump table `$8FA399`, `$8FA389`, not traced).
+- `$8FA893`: `+$6C` block freed, its waiting slot gets `$3C1A` ORed into `+$09`; `+$14 &= $F7FF`.
+
+Idle loop `$8F97C8` (called at `$8EE481`, after `$808FED` at the end of every main-loop pass): runs until the frame
+counter `$0100` changes, round robin over the blocks (`$3BC3`, phase `$3BC5` through the table `$8F9818`), skipping
+blocks with bit 9 or without a holder: the path search of the trail blocks, which also draws random numbers
+(`$8FA4CF`, two to four per pass on maps 3 and 70). How much it does depends on the CPU time left in the frame, so the
+RNG state from there on depends on timing (seen first at frame 12302). Separately, `$8FDBE3`/`$8FDBF0` draw every few
+hundred passes (timer `$0E9A`); re-evermore skips both.
+
 ## Open
 
-- Running, the attack (`$9082D8`), the charged attack, carried actors (`$8FA784`, `$8FCCCA`), the effect list
+- Running, the attack (`$9082D8`), the charged attack, carried actors (`$8FCCCA`), the effect list
   `$6387`, `$8FC185`/`$8FC150` (`+$12` bits 3 and 6) and the AI of other control types are not traced.
 - The carry into the RNG for the idle pick (`$8FCE40`) depends on the path through `$8FCD1D`; re-evermore
   assumes 0 (not verified).
-- Script steering: `$8F9BC6` (actors with `+$6C >= 0`), `$8FA784` (control block progress after a step) and the
-  partner AI `$8FCFFB` (dog follow, control block `+$98`) work on the control blocks `$3BC9+X` (flags `$3C12+X`,
-  target `$3C1C/$3C1E+X`); only their call sites are traced.
+- Trail steering `$8F9BE4`, the way check `$8F9E74`, the path search of `$8F97C8` and the partner AI `$8FCFFB`
+  (dog follow, `+$98`) are not traced.
 - The RNG is also called by other code (4 to 8 calls per frame on map 70), so the idle countdown after walking is
   only reproducible with the RNG state of the original.
