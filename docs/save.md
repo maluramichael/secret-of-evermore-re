@@ -146,3 +146,43 @@ Timing measured in Mesen (power-on with zeroed RAM; START pressed in frames 2153
 
 re-evermore `engine/scene/load_menu.cpp` reproduces the menu frame by frame (registers, CGRAM, OAM, VRAM),
 including the name entry after "New Game".
+
+## "Load this game?"
+
+`$8DD628` (title text `$C5:2200` passed by `$8DCB64`) builds nine windows and one border (column 1, row 4, 17x22
+tiles) on the menu screen. The window layout, read from the WRAM structs:
+
+| Window | Map row, col | Tiles | VRAM word | Contents |
+|---|---|---|---|---|
+| `$046D` | 1, 2 | 18x3 | `$1230` | "Load this game?", top line 7 |
+| `$0499` | 5, 2 | 15x2 | `$13E0` | boy's name (slot +`$026`) |
+| `$034D` | 7, 5 | 4x5 | `$0C00` | `$C5:223A` "Lv:/Exp:/HP:" |
+| `$0379` | 7, 9 | 8x5 | `$0CA0` | right-aligned: LV (+`$09D`), Exp (+`$09A`, 3 bytes), HP (+`$06E`) |
+| `$0435` | 7, 24 | 5x6 | `$1140` | `$C5:2247` "Yes/No", line gap 8 |
+| `$04C5` | 12, 2 | 15x2 | `$14D0` | dog's name (+`$04A`) |
+| `$03A5` | 14, 5 | 4x5 | `$0DE0` | "Lv:/Exp:/HP:" |
+| `$03DD` | 14, 9 | 8x5 | `$0E80` | right-aligned: LV (+`$0DE`), Exp (+`$0DB`, 3 bytes), HP (+`$0AF`) |
+| `$0409` | 19, 9 | 8x6 | `$0FC0` | right-aligned: the four currencies (+`$0FC`, `$0FF`, `$102`, `$105`, 3 bytes each) |
+
+Space is 3 except in the title (4). Numbers are formatted by `$80B21F`; the lines are separated by direct
+`$8CA761` calls with `0A`.
+
+`$8DDBCC` loads OBJ palettes `$90:AA70`, `$AAD0`, `$AD10` into rows 0-2 and the dog's palette (table `$8DDC72`,
+indexed by the dog's form at slot +`$2E7`) into row 3. Each frame it draws with `$809032`: the boy's portrait
+`$CB:0165` at (`$1A`, `$58`) with attribute `$34`, the dog (table `$8DDCD0`, 3-byte pointers by form) at (`$1A`,
+`$8C`) with `$36`, four currency icons `$D1:46CA`, `$46D1`, `$46D8`, `$46DF` at x `$2C`, y `$9A` + 12 each, with
+`$32`, and the cursor `$CD:3CBE` at (`$B7`, `$37` or `$4B`) with `$30`. It then reads `$0104 & $CF00` and consumes
+it (`$808597`: `TRB $0104`): a direction toggles Yes/No (`$0D0F`, sound 3), B on Yes returns with carry set (sound
+`$12`), B on No or Y returns with carry clear.
+
+The slot's map is at +`$111` (`$0ADB`).
+
+Timing in Mesen (B pressed on the slot in frame 2300): forced blank from 2318, palettes rows 0-2 in 2323 and row 3
+in 2324, fade-in from brightness 0 in 2323 to 15 in 2338, sprites from 2324. A button polled in frame F acts in F+1
+and shows in F+2. After the choice in frame B the screen fades out like the menu (14 in B+4 down to 1 in B+17,
+forced blank from B+18). "No" rebuilds the menu (`$8CB3B2`, `$8DC6B1`, without the base screen and music), with
+the cursor on the same slot; it fades in 7 frames after the forced blank. "Yes" stores the slot in `$306001`, and
+the game loads the map (fade-in about 93 frames after the forced blank in the test run).
+
+re-evermore `engine/scene/load_confirm.cpp` reproduces this screen frame by frame (both paths), with the sprites
+drawn through its sprite engine.
