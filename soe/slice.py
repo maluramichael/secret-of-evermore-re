@@ -138,10 +138,16 @@ def _timeline(trace: Path, out: Path) -> list[dict]:
     return segs
 
 
+def _cp_key(name: str):
+    """Checkpoints sort by their number (01 ... 99, 100 ...), not as strings."""
+    head = name.split("-", 1)[0]
+    return (int(head) if head.isdigit() else 10**9, name)
+
+
 def collect(out: Path, fresh: bool) -> list[dict]:
     """Sort the flat Lua output into checkpoint folders and post-process them."""
     flat = sorted(p for p in out.iterdir() if p.is_file() and "__" in p.name)
-    names = sorted({p.name.split("__", 1)[0] for p in flat})
+    names = sorted({p.name.split("__", 1)[0] for p in flat}, key=_cp_key)
     for n in names:
         d = out / n
         if d.exists():
@@ -181,11 +187,12 @@ def collect(out: Path, fresh: bool) -> list[dict]:
 
 
 def run(until: str | None = None, resume: str | None = None, shots: int = 0, wram: int = 0,
-        sram: Path | None = None, out: Path | None = None, timeout: int = 1800) -> dict:
+        sram: Path | None = None, out: Path | None = None, timeout: int = 1800, watch: str = "") -> dict:
     out = Path(out or default_out())
     out.mkdir(parents=True, exist_ok=True)
     for p in out.iterdir():          # leftovers of an aborted run
-        if p.is_file() and ("__" in p.name or p.name.startswith("trace_f") or p.name in ("run.txt", "error.txt")):
+        if p.is_file() and ("__" in p.name or p.name.startswith("trace_f")
+                            or p.name in ("run.txt", "error.txt", "watch.csv")):
             p.unlink()
     env = {"SOE_ORACLE_OUT": out.as_posix() + "/", "SOE_UNTIL": until or ""}
     if resume:
@@ -199,11 +206,13 @@ def run(until: str | None = None, resume: str | None = None, shots: int = 0, wra
         env["SOE_TRACE_SHOTS"] = str(shots)
     if wram:
         env["SOE_TRACE_WRAM"] = str(wram)
+    if watch:
+        env["SOE_WATCH"] = watch
     if sram:
         env["SOE_SRAM"] = Path(sram).resolve().as_posix()
     if not resume and not until:      # full run from power-on replaces every checkpoint folder
         for d in out.iterdir():
-            if d.is_dir() and d.name[:2].isdigit() and d.name[2:3] == "-":
+            if d.is_dir() and d.name.split("-", 1)[0].isdigit() and "-" in d.name:
                 shutil.rmtree(d)
     # A syntax error in the Lua file would leave Mesen idle (holding the machine-wide lock) until
     # --timeout; check it first when a Lua compiler is installed.
@@ -231,7 +240,7 @@ def run(until: str | None = None, resume: str | None = None, shots: int = 0, wra
             "hdmaen": s["hdmaen_frame"], "midframe_writes": len(s["midframe_writes"]),
             "regs_check": len(s["regs_check"]), "note": s["note"]}
     index_path.write_text(json.dumps({"status": status.strip().splitlines(),
-                                      "checkpoints": [index[k] for k in sorted(index)]}, indent=1))
+                                      "checkpoints": [index[k] for k in sorted(index, key=_cp_key)]}, indent=1))
     return {"status": status, "returncode": p.returncode, "states": states, "out": out}
 
 
@@ -243,9 +252,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--wram", type=int, default=0, help="exploration: WRAM every N frames")
     ap.add_argument("--sram", type=Path, help="SRAM image injected at power-on (default zeros)")
     ap.add_argument("--out", type=Path, help="output directory")
+    ap.add_argument("--watch", default="", help="exploration: hex CPU addresses to log to watch.csv")
     ap.add_argument("--timeout", type=int, default=1800, help="seconds before Mesen stops by itself")
     a = ap.parse_args(argv)
-    r = run(a.until, a.resume, a.shots, a.wram, a.sram, a.out, a.timeout)
+    r = run(a.until, a.resume, a.shots, a.wram, a.sram, a.out, a.timeout, a.watch)
     print(r["status"].strip())
     for s in r["states"]:
         flag = f"  REGS: {'; '.join(s['regs_check'])}" if s["regs_check"] else ""

@@ -16,6 +16,8 @@
 --   SOE_TRACE_SHOTS  exploration: write the screen every N frames to trace_fNNNNNN.rgb (0 = off)
 --   SOE_TRACE_WRAM   exploration: write WRAM every N frames to trace_fNNNNNN.wram (0 = off)
 --   SOE_MAXFRAMES    hard frame limit (default 200000)
+--   SOE_WATCH        exploration: comma-separated CPU addresses (hex); every read or execution
+--                    is logged to watch.csv with frame, boy position and map
 --
 -- Frame numbers are Mesen's ppu.frameCount at the endFrame event of the frame that was just drawn
 -- (the first frame after power-on is frame 0). Everything is captured at endFrame (start of vblank),
@@ -74,11 +76,11 @@ end
 trackerReset()
 
 -- Order of PpuRegs in re-evermore engine/gfx/ppu.h (arrays expand to name[i]).
-local REG_ORDER = { "inidisp", "obsel", "bgmode", "mosaic", "bgsc", "bg12nba", "bg34nba", "hofs", "vofs",
+local REG_ORDER = { "inidisp", "obsel", "oamaddl", "oamaddh", "bgmode", "mosaic", "bgsc", "bg12nba", "bg34nba", "hofs", "vofs",
   "m7sel", "m7a", "m7b", "m7c", "m7d", "m7x", "m7y", "m7hofs", "m7vofs", "w12sel", "w34sel", "wobjsel",
   "wh0", "wh1", "wh2", "wh3", "wbglog", "wobjlog", "tm", "ts", "tmw", "tsw", "cgwsel", "cgadsub",
   "fixed_color", "setini" }
-local TRACK_EXTRA = { "oamaddl", "oamaddh", "hvLatch", "hLatch", "m7Latch", "hdmaen", "nmitimen", "htime", "vtime" }
+local TRACK_EXTRA = { "hvLatch", "hLatch", "m7Latch", "hdmaen", "nmitimen", "htime", "vtime" }
 
 local function s16(v) v = v & 0xFFFF; if v >= 0x8000 then return v - 0x10000 end return v end
 
@@ -156,6 +158,25 @@ local function onDmaStart(v)
         assets:write(string.format("%d,dma,%06X,21%02X,%d,%s\n", (frame or -1) + 1, (bank << 16) | src, bb, size, info))
       end
     end
+  end
+end
+
+-- Exploration: log reads/executions of given addresses (e.g. the first byte of a trigger script).
+local WATCH = os.getenv("SOE_WATCH") or ""
+if WATCH ~= "" then
+  local wf = io.open(OUT .. "watch.csv", "w")
+  wf:write("frame,addr,kind,boy_x,boy_y,map\n")
+  for w in WATCH:gmatch("[^,]+") do
+    local a = tonumber(w, 16)
+    local function logit(kind)
+      return function()
+        wf:write(string.format("%d,%06X,%s,%d,%d,%d\n", (frame or -1) + 1, a, kind,
+          emu.read16(0x4EA3, WR), emu.read16(0x4EA5, WR), emu.read(0x0ADB, WR)))
+        wf:flush()
+      end
+    end
+    emu.addMemoryCallback(logit("read"), emu.callbackType.read, a, a)
+    emu.addMemoryCallback(logit("exec"), emu.callbackType.exec, a, a)
   end
 end
 
@@ -333,6 +354,10 @@ local function finish(status, code)
   emu.stop(code)
 end
 
+-- RNG: $80859B rotates and adds the four words $0133-$0139 (labels.md: rng_rotate?); count its calls.
+local rngCalls, rngCallsFrame = 0, 0
+emu.addMemoryCallback(function() rngCalls = rngCalls + 1 end, emu.callbackType.exec, 0x80859B, 0x80859B)
+
 -- Game state logged every frame in trace.csv and stored per checkpoint ("vars").
 local function palSum() local a = 0; for i = 0x6187, 0x6386 do a = a + rd(i) end; return a end
 local function cgSum() local a = 0; for i = 0, 0x1FF do a = a + emu.read(i, CG) end; return a end
@@ -364,7 +389,38 @@ local GAMEVARS = {
   { "pad",    function() return rd16(0x0EC8) end },           -- joypad held, as the game sees it
   { "boy_x",  function() return rd16(0x4EA3) end },           -- boy position, map pixels
   { "boy_y",  function() return rd16(0x4EA5) end },
+  { "boy_hp", function() return rd16(0x4EB3) end },           -- boy entity +0x2A
+  { "e2_hp",  function() return rd16(0x3DE5 + 2 * 0x8E + 0x2A) end },  -- monster slots 2 and 3 ($3F01, $3F8F):
+  { "e3_hp",  function() return rd16(0x3DE5 + 3 * 0x8E + 0x2A) end },  -- the two robots of the first fight
+  { "rng",    function() return string.format("%04X%04X%04X%04X", rd16(0x0133), rd16(0x0135), rd16(0x0137), rd16(0x0139)) end },
+  { "rng_calls", function() return rngCallsFrame end },      -- calls of the RNG step $80859B in this frame
 }
+-- Hits: every frame the HP of the boy (+0x2A of $4E89), the dog ($4F37) and the 30 monster slots
+-- ($3DE5 + n * $8E) is compared with the previous frame; each decrease is a hit, logged with the
+-- RNG words and the number of RNG steps in that frame. state.json gets the hits since the previous
+-- checkpoint ("hits"); hits.csv in the output folder gets all of them.
+local HP_SLOTS = { { "boy", 0x4E89 }, { "dog", 0x4F37 } }
+for n = 0, 29 do HP_SLOTS[#HP_SLOTS + 1] = { string.format("monster%d", n), 0x3DE5 + n * 0x8E } end
+local hpPrev, hitsSince, hitsFile = {}, {}, nil
+local function scanHits()
+  if not hitsFile then
+    hitsFile = io.open(OUT .. "hits.csv", "w")
+    hitsFile:write("frame,who,entity,hp_before,hp_after,damage,rng,rng_calls\n")
+  end
+  for _, e in ipairs(HP_SLOTS) do
+    local hp = rd16(e[2] + 0x2A)
+    local old = hpPrev[e[1]]
+    if old and hp < old and old <= 9999 and T.inidisp & 0x80 == 0 then   -- not in forced blank (map loads reset slots)
+      local rng = string.format("%04X%04X%04X%04X", rd16(0x0133), rd16(0x0135), rd16(0x0137), rd16(0x0139))
+      hitsSince[#hitsSince + 1] = O({ { "frame", frame }, { "who", e[1] }, { "entity", e[2] }, { "hp_before", old },
+        { "hp_after", hp }, { "damage", old - hp }, { "rng", rng }, { "rng_calls", rngCallsFrame } })
+      hitsFile:write(string.format("%d,%s,%04X,%d,%d,%d,%s,%d\n", frame, e[1], e[2], old, hp, old - hp, rng, rngCallsFrame))
+      hitsFile:flush()
+    end
+    hpPrev[e[1]] = hp
+  end
+end
+
 local function gameVars()
   local o = {}
   for _, g in ipairs(GAMEVARS) do o[#o + 1] = { g[1], g[2]() } end
@@ -466,9 +522,9 @@ local function checkpoint(step)
     { "vars", gameVars() },
     { "ppu_regs", regsJson(startRegs) },
     { "ppu_regs_end", regsJson(regsCopy()) },
-    { "ppu_regs_extra", O({ { "oamaddl", T.oamaddl }, { "oamaddh", T.oamaddh } }) },
     { "ppu_written", written },
     { "midframe_writes", mids },
+    { "hits", hitsSince },
     { "hdmaen", T.hdmaen },
     { "hdmaen_frame", frameHdma },
     { "hdma", hdmaChans },
@@ -486,6 +542,7 @@ local function checkpoint(step)
   local h = io.open(px .. "state.json", "w")
   h:write(J(doc)); h:close()
   lastCpFrame = frame
+  hitsSince = {}
   pendingSave = step
   emu.log(string.format("checkpoint %s frame %d", prefixOf(step), frame))
 end
@@ -572,7 +629,7 @@ local function runSteps()
       if s.cond() then si = si + 1; sc = 0
       else
         sc = sc + 1
-        setHeld(s.btn)
+        setHeld(type(s.btn) == "function" and s.btn() or s.btn)
         if sc > s.max then finish("timeout " .. s.name, 2); return false end
         return true
       end
@@ -606,6 +663,7 @@ emu.addEventCallback(guard(function()
   if stopped then return end
   inFrame = false
   irqFrame = irqCount
+  rngCallsFrame = rngCalls; rngCalls = 0
   frame = frame + 1
   if not trace then
     trace = io.open(OUT .. "trace.csv", "w")
@@ -620,6 +678,7 @@ emu.addEventCallback(guard(function()
   trace:write("\n")
   if SHOTS > 0 and frame % SHOTS == 0 then dumpScreen(OUT .. string.format("trace_f%06d.rgb", frame)) end
   if TWRAM > 0 and frame % TWRAM == 0 then dumpMem(WR, 0x20000, OUT .. string.format("trace_f%06d.wram", frame)) end
+  scanHits()
   if frame >= MAXF then finish("maxframes", 3); return end
   runSteps()
 end), emu.eventType.endFrame)
@@ -658,6 +717,40 @@ local function typeName(buf, text)
     press("cursor " .. ch, function() return dirTo(idx) end, function() return rd(NAME_CURSOR) == idx end, 600, 2, 6)
     press("letter " .. ch, { "b" }, function() return rd(buf + i - 1) == ch:byte() end, 200, 2, 10)
   end
+end
+
+-- Walk the boy to (tx, ty) in map pixels: first along `first` ("x" or "y"), then the other axis.
+-- When the position does not change for 6 frames (corner of an obstacle, the dog in the way), it
+-- sidesteps for 10 frames perpendicular to the blocked direction, alternating sides.
+local function walkTo(name, tx, ty, first, max, tol)
+  tol = tol or 2
+  local function bx() return rd16(0x4EA3) end
+  local function by() return rd16(0x4EA5) end
+  local function dir(axis)
+    if axis == "x" then
+      if bx() < tx - tol then return "right" elseif bx() > tx + tol then return "left" end
+    else
+      if by() < ty - tol then return "down" elseif by() > ty + tol then return "up" end
+    end
+    return nil
+  end
+  local second = first == "x" and "y" or "x"
+  local lx, ly, still, side, sideLeft, flip = -1, -1, 0, nil, 0, false
+  local PERP = { left = { "up", "down" }, right = { "up", "down" }, up = { "left", "right" }, down = { "left", "right" } }
+  wait(name, function() return dir("x") == nil and dir("y") == nil end, max or 600, function()
+    local d = dir(first) or dir(second)
+    if not d then return {} end
+    if bx() == lx and by() == ly then still = still + 1 else still = 0 end
+    lx, ly = bx(), by()
+    if sideLeft > 0 then sideLeft = sideLeft - 1; return { side } end
+    if still >= 6 then
+      flip = not flip
+      side = PERP[d][flip and 1 or 2]
+      sideLeft = 10; still = 0
+      return { side }
+    end
+    return { d }
+  end)
 end
 
 -- ==== steps begin ====
@@ -720,8 +813,8 @@ cp("vorspann-herbst-1965", "script $93E91B: text Fall, 1965")
 wait("vorspann-podunk-einblenden", function() return scr() == 0x93E938 end, 3000)
 idle(20)
 cp("vorspann-podunk-einblenden", "script $93E938: map 49 fades in")
-wait("vorspann-podunk-strasse", function() return scr() == 0x93E7E3 end, 3000)
-cp("vorspann-podunk-strasse", "script $93E7E3: street, full brightness")
+wait("vorspann-podunk-totale", function() return scr() == 0x93E7E3 end, 3000)
+cp("vorspann-podunk-totale", "script $93E7E3: street, full brightness")
 wait("vorspann-podunk-schwenk", function() return scr() == 0x93E7D5 end, 3000)
 idle(250)
 cp("vorspann-podunk-schwenk", "script $93E7D5: camera pans right")
@@ -743,12 +836,12 @@ idle(200)
 cp("vorspann-professor-panne", "script $93E9CC: Wait a minute... that's not right.")
 wait("vorspann-explosion", function() return scr() == 0x93E9DB end, 3000)
 cp("vorspann-explosion", "script $93E9DB: song 40")
-wait("vorspann-blitz-weiss", function() return scr() == 0x93E9E7 end, 3000)
+wait("vorspann-blitz", function() return scr() == 0x93E9E7 end, 3000)
 idle(50)
-cp("vorspann-blitz-weiss", "script $93E9E7: white flash")
-wait("vorspann-dreissig-jahre", function() return scr() == 0x93EA1C end, 3000)
+cp("vorspann-blitz", "script $93E9E7: white flash")
+wait("vorspann-30-jahre", function() return scr() == 0x93EA1C end, 3000)
 idle(100)
-cp("vorspann-dreissig-jahre", "script $93EA1C: text Thirty years later...")
+cp("vorspann-30-jahre", "script $93EA1C: text Thirty years later...")
 wait("vorspann-kino-einblenden", function() return scr() == 0x93EAD3 end, 3000)
 idle(30)
 cp("vorspann-kino-einblenden", "script $93EAD3: map 50 fades in")
@@ -777,9 +870,9 @@ cp("vorspann-villa-garten", "script $948342: map 3")
 wait("vorspann-wo-ist-er-hin", function() return scr() == 0x948365 end, 3000)
 idle(170)
 cp("vorspann-wo-ist-er-hin", "script $948365: Now, where'd he go?")
-wait("vorspann-tuer-offen", function() return scr() == 0x948393 end, 3000)
+wait("vorspann-eingang-offen", function() return scr() == 0x948393 end, 3000)
 idle(160)
-cp("vorspann-tuer-offen", "script $948393: the door is open")
+cp("vorspann-eingang-offen", "script $948393: the door is open")
 wait("vorspann-mal-nachsehen", function() return scr() == 0x94839C end, 3000)
 idle(160)
 cp("vorspann-mal-nachsehen", "script $94839C: take a look inside")
@@ -812,12 +905,12 @@ idle(300)
 cp("vorspann-raus-hier", "script $9CC1A7: get out of here before something goes terribly wrong")
 wait("vorspann-teleport", function() return scr() == 0x9CC56F end, 3000)
 cp("vorspann-teleport", "script $9CC56F: song 40")
-wait("vorspann-teleport-weiss", function() return scr() == 0x9CC587 end, 3000)
+wait("vorspann-teleport-blitz", function() return scr() == 0x9CC587 end, 3000)
 idle(30)
-cp("vorspann-teleport-weiss", "script $9CC587: white flash")
-wait("vorspann-ankunft-weiss", function() return scr() == 0x9CC5C4 end, 3000)
+cp("vorspann-teleport-blitz", "script $9CC587: white flash")
+wait("vorspann-ankunft", function() return scr() == 0x9CC5C4 end, 3000)
 idle(40)
-cp("vorspann-ankunft-weiss", "script $9CC5C4: song 29")
+cp("vorspann-ankunft", "script $9CC5C4: song 29")
 wait("vorspann-was-haben-wir-hier", function() return scr() == 0x9CC68E end, 3000)
 idle(120)
 cp("vorspann-was-haben-wir-hier", "script $9CC68E: What have we here?")
@@ -859,7 +952,196 @@ wait("erste-spielbare-karte", function() return map() == 70 and scr() == 0x00007
 cp("erste-spielbare-karte", "event script finished, the player has control")
 idle(50)
 cp("erste-spielbare-karte-ruhe", "anchor + 50 frames without input")
--- exploration
+-- ==== Slice part 2: bazooka, first fight, ring menu, escape pod, flight, crash, jungle ====
+local function title()                         -- window title / menu text buffer $7E05B1 (ASCII)
+  local t = {}
+  for i = 0, 30 do local c = rd(0x05B1 + i); if c == 0 then break end; t[#t + 1] = string.char(c) end
+  return table.concat(t)
+end
+local function ringOpen() return rd(0x0009) == 1 end   -- DP $09 = 1 while the ring itself is shown
+local function onField() return T.bgmode & 7 == 1 and bright() == 15 and not blank() and not ringOpen() end
+local function ehp(n) return rd16(0x3DE5 + n * 0x8E + 0x2A) end
+local function ex(n) return rd16(0x3DE5 + n * 0x8E + 0x1A) end
+local function ey(n) return rd16(0x3DE5 + n * 0x8E + 0x1C) end
+-- Chase monster slot n: line up on one axis, face it, fire (B) at most every 40 frames.
+local function chase(n)
+  local lastShot = -100
+  return function()
+    local dx, dy = ex(n) - rd16(0x4EA3), ey(n) - rd16(0x4EA5)
+    local face
+    if math.abs(dy) <= 10 then face = dx > 0 and "right" or "left"
+    elseif math.abs(dx) <= 10 then face = dy > 0 and "down" or "up" end
+    if face then
+      if frame - lastShot >= 40 then lastShot = frame; return { face, "b" } end
+      if frame - lastShot < 3 then return { face, "b" } end
+      return { face }
+    end
+    if math.abs(dy) < math.abs(dx) then return { dy > 0 and "down" or "up" } end
+    return { dx > 0 and "right" or "left" }
+  end
+end
+-- cond must hold for n consecutive frames (fades and page builds go through several states)
+local function stable(cond, n)
+  local c = 0
+  return function() if cond() then c = c + 1 else c = 0 end; return c >= n end
+end
+local function ringTo(name, dirBtn)
+  press("ring_open " .. name, {"y"}, ringOpen, 300, 2, 30)
+  press("ring_to " .. name, {dirBtn or "right"}, function() return ringOpen() and title() == name end, 300, 2, 30)
+  idle(20)
+end
+local function pageOpen(name)
+  hold({"b"}, 2)
+  wait("page " .. name, stable(function() return T.bgmode & 7 == 4 and bright() == 15 and not blank() end, 20), 300)
+end
+local function closeMenu(name)
+  press("close " .. name, {"y"}, onField, 200, 2, 30)
+  idle(10)
+end
+
+walkTo("zur-kugel", 520, 215, "y", 300)
+cp("bazooka-kugel", "boy next to the container right of the pad")
+hold({"b"}, 2)
+wait("bazooka_song", function() return song() == 61 end, 300)
+idle(180)
+cp("bazooka-erhalten", "Received Bazooka (song 61)")
+wait("kampf_musik", function() return song() == 45 end, 1500)
+cp("kampf-musik", "song 45, the floor hatches open")
+idle(150)
+cp("kampf-roboter-erscheinen", "two Guardbots out of the hatches, This does not look good!")
+wait("kampf_beginn", function() return scr() == 0x1E end, 600)
+cp("kampf-beginn", "script done, fight starts; robots in monster slots 2 and 3")
+-- ring menu, every entry and every page
+ringTo("Player Status")
+cp("ring-player-status")
+pageOpen("Player Status")
+cp("ring-seite-player-status", "Boy's Stats")
+closeMenu("Player Status")
+ringTo("Weapon Skill")
+cp("ring-weapon-skill")
+pageOpen("Weapon Skill")
+cp("ring-seite-weapon-skill-swords")
+press("ws_axes", {"r"}, function() return title() == "Axes" end, 120, 2, 30)
+idle(20)
+cp("ring-seite-weapon-skill-axes")
+press("ws_spears", {"r"}, function() return title() == "Spears" end, 120, 2, 30)
+idle(20)
+cp("ring-seite-weapon-skill-spears")
+closeMenu("Weapon Skill")
+ringTo("Targeting")
+cp("ring-targeting")
+press("targeting", {"b"}, function() return title() == "Guardbot" end, 200, 2, 30)
+idle(20)
+cp("ring-seite-targeting", "target cursor on a Guardbot")
+press("targeting_back", {"y"}, function() return ringOpen() and title() == "Targeting" end, 200, 2, 30)
+closeMenu("Targeting")
+ringTo("Window Edit")
+cp("ring-window-edit")
+pageOpen("Window Edit")
+cp("ring-seite-window-edit", "Window Prefs")
+closeMenu("Window Edit")
+ringTo("Control Prefs")
+cp("ring-control-prefs")
+pageOpen("Control Prefs")
+cp("ring-seite-control-prefs", "Configuration 1")
+closeMenu("Control Prefs")
+ringTo("Bazooka", "down")
+cp("ring-waffe-bazooka", "weapon ring")
+press("ammo", {"b"}, function() return title() ~= "Bazooka" end, 200, 2, 30)
+idle(20)
+cp("ring-seite-bazooka-munition", "Thunder Ball x100, 200 to 200")
+press("ammo_back", {"y"}, function() return ringOpen() and title() == "Bazooka" end, 200, 2, 30)
+closeMenu("Bazooka")
+-- the fight
+wait("roboter_1", function() return ehp(2) == 0 end, 900, chase(2))
+cp("kampf-roboter-1-besiegt", "frame of the hit, see hits")
+wait("roboter_2", function() return ehp(3) == 0 end, 900, chase(3))
+cp("kampf-roboter-2-besiegt")
+wait("sieg", function() return song() == 26 end, 600)
+idle(100)
+cp("kampf-sieg", "song 26, the boy holds up the bazooka")
+wait("welle_2", function() return song() == 46 end, 1200)
+cp("roboter-welle-2", "song 46, more Guardbots")
+wait("weg_raus", function() return scr() == 0x9CCB1B end, 1200)
+idle(120)
+cp("fluchtkapsel-weg-raus", "This looks like a way out.")
+wait("buddy", function() return scr() == 0x9CCB8C end, 1200)
+idle(80)
+cp("fluchtkapsel-buddy", "Is that you, Buddy?")
+wait("dunkel", function() return scr() == 0x9CCB95 end, 600)
+idle(170)
+cp("fluchtkapsel-dunkel", "I can't see very well. It's dark in here!")
+idle(250)
+cp("fluchtkapsel-kapsel", "Hey! I think this is some sort of futuristic escape pod!")
+wait("oops", function() return scr() == 0x9CCBBF end, 600)
+idle(150)
+cp("fluchtkapsel-steuerpad", "Oops! There goes the Control Pad!")
+wait("flug", function() return T.bgmode & 7 == 7 and not blank() and bright() >= 1 end, 3000)
+cp("flug-einblenden", "escape pod over the landscape, BG mode 7, song 39")
+local lastB, sameB = -1, 0
+wait("flug_voll", function()
+  if bright() == lastB then sameB = sameB + 1 else sameB = 0; lastB = bright() end
+  return sameB >= 30 and lastB >= 1 end, 400)
+cp("flug", "brightness has stopped rising (30 frames unchanged)")
+idle(200)
+cp("flug-mitte", "anchor flug + 200 frames")
+wait("absturz", function() return song() == 40 end, 1200)
+cp("absturz", "song 40")
+wait("dschungel_ein", function() return map() == 56 and not blank() and bright() >= 1 end, 1200)
+cp("dschungel-einblenden", "map 56, song 9")
+wait("dschungel", function() return map() == 56 and bright() == 15 end, 200)
+cp("dschungel")
+wait("landung_text", function() return scr() == 0x9487C4 end, 600)
+idle(150)
+cp("dschungel-landung-text", "Whoa! That was some landing! I think the pod and bazooka are shot!")
+-- the dialog boxes wait for a button: B every 148 frames, a checkpoint just before each press
+hold({"b"}, 2)
+idle(145)
+cp("dschungel-wo-bin-ich", "Wh... Where am I, anyway? And, where's my dog?")
+hold({"b"}, 2)
+idle(145)
+cp("dschungel-hier-buddy", "Here, buddy!")
+hold({"b"}, 2)
+idle(145)
+cp("dschungel-hier-pupster", "Here, pupster! Where are you, boy?")
+hold({"b"}, 2)
+idle(145)
+cp("dschungel-bist-du-das", "Wow! Is that really you? (the dog as a wolf)")
+hold({"b"}, 2)
+idle(145)
+cp("dschungel-anders", "You've changed!")
+hold({"b"}, 2)
+idle(145)
+cp("dschungel-hmmm", "Hmmm...")
+hold({"b"}, 2)
+idle(145)
+cp("dschungel-stock", "If you're really my dog, you'll fetch this stick.")
+hold({"b"}, 2)
+idle(145)
+cp("dschungel-hol-es", "OK! Go get it!")
+hold({"b"}, 2)
+idle(145)
+cp("dschungel-hund-rennt-los", "no text box: the dog runs off")
+hold({"b"}, 2)
+idle(145)
+cp("dschungel-hund-bringt-knochen", "no text box: the dog comes back with a bone")
+hold({"b"}, 2)
+idle(145)
+cp("dschungel-knochen", "Well, this isn't the stick. But it'll do!")
+hold({"b"}, 2)
+idle(145)
+cp("dschungel-schauen-wir-uns-um", "C'mon buddy, let's look around.")
+hold({"b"}, 2)
+wait("dschungel_frei", function() return scr() == 0xF0 end, 600)
+cp("dschungel-kontrolle", "script done, the player has control (Bone Crusher from the dog)")
+-- first steps: the start of the BFS route towards the exit to map 92 (Raptor), cells (16-18, 64-68)
+walkTo("dschungel-weg-1", 552, 1080, "x", 300, 3)
+cp("dschungel-schritte-1", "boy at (552, 1080)")
+walkTo("dschungel-weg-2", 552, 968, "y", 300, 3)
+cp("dschungel-schritte-2", "boy at (552, 968), camera scrolled up")
+
+-- exploration (temporary steps for trying out a route go here)
+
 -- ==== steps end ====
 
 local n = 0

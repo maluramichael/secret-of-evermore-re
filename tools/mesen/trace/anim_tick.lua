@@ -48,7 +48,7 @@ local function onFrame()
     if frame>=6000 then finish("cap") end
   end
 end
-local function onInput() local b={}; local p=frame%16; if frame>60 then if p<4 then b.start=true elseif p<8 then b.a=true elseif p<10 then b.b=true end end; emu.setInput(0,b) end
+local function onInput() local b={}; local p=frame%16; if frame>60 then if p<4 then b.start=true elseif p<8 then b.a=true elseif p<10 then b.b=true end end; emu.setInput(b, 0) end
 emu.addEventCallback(onInput,emu.eventType.inputPolled)
 emu.addEventCallback(onFrame,emu.eventType.startFrame)
 emu.addMemoryCallback(onLoader,emu.callbackType.exec,0x908F68,0x908F68)

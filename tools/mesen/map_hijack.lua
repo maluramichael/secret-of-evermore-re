@@ -123,9 +123,12 @@ local function onInput()
   if frame > 60 then
     if p < 4 then b.start = true elseif p < 8 then b.a = true elseif p < 10 then b.b = true end
   end
-  emu.setInput(0, b)
+  emu.setInput(b, 0)
 end
 
+-- emu.setInput(input, port) is Mesen2's argument order. The presses only reach the game when
+-- port 1 has a controller (--snes.port1.type=SnesController); soe.mesen.run does not set it,
+-- so here they stay without effect and the map load comes from the attract demo, as before.
 emu.addEventCallback(onInput, emu.eventType.inputPolled)
 emu.addEventCallback(onFrame, emu.eventType.startFrame)
 emu.addMemoryCallback(onExec, emu.callbackType.exec, 0x908F68, 0x908F68)

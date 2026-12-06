@@ -52,7 +52,7 @@ end
 local function onInput()
   local b={}; local p=frame%16
   if frame>60 then if p<4 then b.start=true elseif p<8 then b.a=true elseif p<10 then b.b=true end end
-  emu.setInput(0,b)
+  emu.setInput(b, 0)
 end
 local function onFrame()
   frame=frame+1

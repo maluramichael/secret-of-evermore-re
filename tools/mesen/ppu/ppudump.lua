@@ -10,7 +10,7 @@ local fin=false
 local function onInput()
   local btn={}; local p=frame%16
   if frame>60 then if p<4 then btn.start=true elseif p<8 then btn.a=true elseif p<10 then btn.b=true end end
-  emu.setInput(0,btn)
+  emu.setInput(btn, 0)
 end
 
 local function dumpmem(name, mt, n)

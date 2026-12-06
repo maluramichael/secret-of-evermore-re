@@ -73,7 +73,7 @@ local function onInput()
     elseif phase < 10 then btn.b = true
     end
   end
-  emu.setInput(0, btn)
+  emu.setInput(btn, 0)
 end
 
 local function onFrame()

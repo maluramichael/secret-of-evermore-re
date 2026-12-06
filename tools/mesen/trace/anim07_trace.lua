@@ -110,7 +110,7 @@ local function onInput()
   if frame>60 then
     if p<4 then b.start=true elseif p<8 then b.a=true elseif p<10 then b.b=true end
   end
-  emu.setInput(0,b)
+  emu.setInput(b, 0)
 end
 
 emu.addEventCallback(onInput, emu.eventType.inputPolled)

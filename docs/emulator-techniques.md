@@ -246,9 +246,12 @@ the Mesen2 GUI.
   Verified with Mesen 2.1.1 headless (`tools/mesen/slice_oracle.lua`): only
   `(input, port)` reaches the game, and only when port 1 has a controller. The
   portable `settings.json` used for `--testRunner` has none, so pass
-  `--snes.port1.type=SnesController`. Without both, button presses from
-  `map_hijack.lua`, `spc_rip.lua`, `anim_capture.lua` and the `(0, b)` trace
-  scripts never arrive; their map loads come from the attract demo.
+  `--snes.port1.type=SnesController`. `map_hijack.lua`, `spc_rip.lua`,
+  `anim_capture.lua` and the trace scripts used `(0, b)` until December 2026, so
+  their presses never arrived; they now use `(b, 0)`, but `soe.mesen.run` still
+  attaches no controller, so the presses stay without effect and their map loads
+  come from the attract demo as before (`tools/verify_rooms.py` on maps 70, 16,
+  56, 97 and 3 with fresh dumps: grid and stamps byte-exact).
 - Mesen's default RAM power-on state is random, which shifts the boot sequence
   by a frame between runs. `--snes.ramPowerOnState=AllZeros` makes runs
   reproducible. At maximum speed (always on in `--testRunner`) the PPU skips
