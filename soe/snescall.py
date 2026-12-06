@@ -106,8 +106,9 @@ from __future__ import annotations
 
 import os
 import shutil
-import subprocess
 from pathlib import Path
+
+from soe.mesen import run as run_mesen
 
 # --- paths --------------------------------------------------------------------
 _ROOT = Path(__file__).resolve().parent.parent
@@ -165,9 +166,7 @@ def load_map_state(mapid: int, *, wait: int = 180, force: bool = False,
     d.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, SOE_MAPID=str(mapid), SOE_OUT=str(d) + os.sep,
                SOE_WAIT=str(wait))
-    proc = subprocess.run([str(mesen), "--testRunner", "--noAudio",
-                           str(_ROM), str(_LUA)],
-                          env=env, capture_output=True, timeout=timeout)
+    proc = run_mesen(_LUA, env, timeout, _ROM)
     if not info_path.exists():
         raise RuntimeError(f"map {mapid}: no dump produced (exit {proc.returncode}). "
                            f"stderr: {proc.stderr.decode('utf-8', 'replace')[:400]}")

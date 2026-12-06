@@ -102,8 +102,9 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 from pathlib import Path
+
+from soe.mesen import run as run_mesen
 
 from .snescall import snes_color
 
@@ -149,9 +150,7 @@ def _run_capture(mapid: int, frames: int, wait: int, timeout: int) -> None:
     d.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, SOE_MAPID=str(mapid), SOE_OUT=str(d) + os.sep,
                SOE_WAIT=str(wait), SOE_FRAMES=str(frames))
-    proc = subprocess.run([str(_MESEN), "--testRunner", "--noAudio",
-                           str(_ROM), str(_LUA)],
-                          env=env, capture_output=True, timeout=timeout)
+    proc = run_mesen(_LUA, env, timeout, _ROM)
     info = d / "info.txt"
     if not info.exists() or "TIMEOUT" in info.read_text():
         raise RuntimeError(f"map {mapid}: capture failed (exit {proc.returncode}). "

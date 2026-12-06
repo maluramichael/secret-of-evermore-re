@@ -65,9 +65,10 @@ from __future__ import annotations
 import ctypes
 import os
 import struct
-import subprocess
 import wave
 from pathlib import Path
+
+from soe.mesen import run as run_mesen
 
 _ROOT = Path(__file__).resolve().parent.parent
 _ROM = _ROOT / "Secret of Evermore (Europe).sfc"
@@ -169,8 +170,7 @@ def rip_area(mapid: int, *, wait: int = 240, force: bool = False,
             raise FileNotFoundError(p)
     d.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, SOE_MAPID=str(mapid), SOE_OUT=str(d) + os.sep, SOE_WAIT=str(wait))
-    proc = subprocess.run([str(mesen), "--testRunner", "--noAudio", str(_ROM), str(_LUA)],
-                          env=env, capture_output=True, timeout=timeout)
+    proc = run_mesen(_LUA, env, timeout, _ROM)
     if not info_path.exists():
         raise RuntimeError(f"map {mapid}: no dump (exit {proc.returncode}): "
                            f"{proc.stderr.decode('utf-8', 'replace')[:300]}")
