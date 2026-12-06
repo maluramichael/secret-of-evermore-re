@@ -232,7 +232,7 @@ ARAM `$1DFC`. The game waits for the acknowledgement before it sends the next co
 |---|---|
 | `$02` | After an upload: clear the echo buffer, set the ramp targets of the main volume to `$7F`, enable the sequencer (accepted directly by `$0C79`, not queued) |
 | `$04` | Start sound effect (parameter = effect number, table at `[$1EEE]`) |
-| `$06` | Start song (parameter = index into the song table of the uploaded data, 0 for every song upload seen) |
+| `$06` | Start song (parameter = song number - 1 in all 16 song changes of the slice run, 7.2 frames after `$02`) |
 | `$0E` | Enter upload mode: the driver copies its loader (`$FE80`) to `$0000` and jumps there; the CPU then uses the IPL protocol |
 | `$28` | Music volume (`$61`) |
 | `$30` | Parameters for the next sound effect (`$0241`/`$0242`) |
