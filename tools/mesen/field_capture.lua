@@ -5,6 +5,7 @@
 --                drain $90D582 after its pause check ($90D58C, skipped while $7E22EB bit 0 is set), "fill <frame> h0 v0 h1 v1" at the
 --                full tilemap fill $90937E and "stream <frame> h0 v0 h1 v1" at the tilemap streaming $9098FF
 --                (scroll shadows $010E/$0110/$0112/$0114 at that moment), "objs <frame> x a" at the object stamp loader $90A37C,
+--                "oset <frame> x a inidisp", "otick <frame>", "ostamp <frame>" (Section 3 objects, see below),
 --                "nmi <frame>" at the NMI handler $00823A; at every fill also bank7f_<frame>.bin (WRAM $7F0000-$7FFFFF)
 --   frames.bin   for every frame inside FIELD_RANGES one record (little-endian):
 --                frame u32, map u16, cam_x u16, cam_y u16, hofs[0..3] u16, vofs[0..3] u16,
@@ -59,6 +60,14 @@ emu.addMemoryCallback(function()
 end, emu.callbackType.exec, 0x90937E, 0x90937E)
 emu.addMemoryCallback(function() event("stream", shadows()) end, emu.callbackType.exec, 0x9098FF, 0x9098FF)
 emu.addMemoryCallback(function() event("nmi") end, emu.callbackType.exec, 0x00823A, 0x00823A)
+-- Section 3 objects: set at $90A372 (X object, A target with bit 15 = immediate, INIDISP shadow $0106), the
+-- per-frame tick call at $909842 and the stamp continuation call at $90988F (after streaming).
+emu.addMemoryCallback(function()
+  local ok, st = pcall(emu.getState)
+  event("oset", ok and string.format("%d %d %d", st["cpu.x"], st["cpu.a"], emu.read(0x0106, WR)) or "?")
+end, emu.callbackType.exec, 0x90A372, 0x90A372)
+emu.addMemoryCallback(function() event("otick") end, emu.callbackType.exec, 0x909842, 0x909842)
+emu.addMemoryCallback(function() event("ostamp") end, emu.callbackType.exec, 0x90988F, 0x90988F)
 
 local function u16(v) return string.char(v & 0xFF, (v >> 8) & 0xFF) end
 local function block(mt, from, to)

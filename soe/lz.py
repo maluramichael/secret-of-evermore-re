@@ -122,16 +122,33 @@ def decompress(data: bytes, offset: int, uncompressed_size: int = UNCOMPRESSED_1
     out = bytearray(uncompressed_size)
 
     if not (info & 0x80):
-        # --- uncompressed -------------------------------------------------
+        # --- uncompressed (game routine $8CCC73) ---------------------------
+        # bit6 = 0: (info & 0x7F) + 1 data words from offset+1.
+        # bit6 = 1: (info & 0x3F) + 1 data words after a leading fill run. Byte 1 = run length in words;
+        #           with its bit7 set the run is (b1 & 0x3F) copies of the word at offset+2 and the data
+        #           starts at offset+7 (the game adds 3 to the base and uses a 3-byte header), otherwise the
+        #           run is b1 zero words and the data starts at offset+2.
+        # The rest up to the block size repeats the last data word. (Fixes map 2 slot 124, map 3 slot 127.)
+        lead, fill, data_ptr = 0, 0, offset + 1
         word_count = (info & 0x7F) + 1
-        if word_count > uncompressed_size // 2:
-            word_count = 64                          # tile.h: "or maybe it's just junk"
-        n = word_count * 2
-        out[0:n] = data[offset + 1:offset + 1 + n]
-        for i in range(n, uncompressed_size, 2):     # repeat the last word until full
-            out[i] = out[i - 2]
-            out[i + 1] = out[i - 1]
-        return bytes(out), 1 + n
+        if info & 0x40:
+            word_count = (info & 0x3F) + 1
+            b1 = data[offset + 1]
+            if b1 & 0x80:
+                lead = b1 & 0x3F
+                fill = data[offset + 2] | data[offset + 3] << 8
+                data_ptr = offset + 7
+            else:
+                lead = b1
+                data_ptr = offset + 2
+        words = [fill] * lead
+        words += [data[data_ptr + 2 * i] | data[data_ptr + 2 * i + 1] << 8 for i in range(word_count)]
+        last = words[-1]
+        words = (words + [last] * (uncompressed_size // 2))[:uncompressed_size // 2]
+        for i, w in enumerate(words):
+            out[2 * i] = w & 0xFF
+            out[2 * i + 1] = w >> 8
+        return bytes(out), data_ptr - offset + 2 * word_count
 
     # --- compressed -------------------------------------------------------
     data_ptr = offset + (info & 0x7F)                # main stream

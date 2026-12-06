@@ -410,8 +410,58 @@ match in grid and all stamps. Maps 24, 71 and 104 have 4, 4 and 6 cells that the
 at another stamp of the same room (door and collision states); the verifier counts these as
 "patched". Dump timing matters: 180 frames after the loader entry, 18 maps show more patched cells
 (up to 246 on map 70) that are gone at 60 frames, so later scripts keep editing the grid. CHR and
-palette rows differ on some maps only in animated slots and cycled colours at dump time; a few maps
-(2, 3, 28, 41, 45, 107) have 4 differing CHR tiles outside the animation slots, not yet explained.
+palette rows differ on some maps only in animated slots and cycled colours at dump time. The 4 CHR
+tiles that used to differ on maps 2, 3, 28, 41, 45 and 107 came from the uncompressed tile mode with
+bit 6 (leading fill run, see `soe/lz.py`); with that fixed only animated slots differ.
+
+## Section 3 objects (doors and other script-stamped cells)
+
+Static analysis of the Europe ROM, layout checked against all rooms (111 rooms with objects, 1749 objects; every
+XOR result points at a valid record).
+
+- Loader `$909125`: `n` (1 byte), `$0FA4` = room offset of the first entry, `$0FB0` = n. AREA = end of Block 3
+  (`$90925E`: `$AA` = `$8B + $0FA8` + Block 3 length). Entry k is a u16 offset from AREA:
+  ```
+  OBJ   = AREA + entry[k]
+  OBJ+0 : max (valid states 0..max)
+  OBJ+1 : max records of 5 bytes: delay (u8 frames), col, row (u8), shape (u16 from AREA)
+  SHAPE = AREA + shape: [w:1][h:1], then over the w*h cells row-major: a mask byte (LSB first) per 8 cells,
+          for every set bit one u16 XOR value (interleaved: mask, words..., mask, ...)
+  ```
+  Record s toggles between state s and s+1 (XOR). Load init `$90A325`: `$0FB2 = $B0 = $1172 = $1174 = 0`,
+  `$1080-$111F` = 0 (states), `$1120-$116F` = $FF (timers idle). Block 2 is the all-zero-state grid.
+- Set `$90A372` (X = object, A = target, bit 15 = immediate): `t = A & $FF`, `t & $80` -> 0, clamp to max;
+  `$1080[X] = t`; if `t == $10D0[X]`: timer $FF, done. Else timer 0 (animated, next tick steps), unless bit 15 or
+  forced blank (`$0106` bit 7): then all steps at once (up: stamp(cur), cur++; down: cur--, stamp(cur)) with the
+  column bounds pushed to $40xx, so only the `$7F` grid changes and no VRAM is queued.
+- Script opcodes (dispatcher `$8CD494`, table `$8CECBE`): `$5C` set, `$5D`/`$5E` flag-dependent (flag byte
+  `$7E2258 + f >> 3`, mask `1 << (f & 7)`; target `$7F` clamped or 0, `$5E` inverted), `$5F` target + W,
+  `$60` target + 1, `$61` target - 1.
+- Per-frame tick `$90A421` (from `$90983E`: `$90CBB8`, tick, ..., streaming `$9098FF`, stamp continuation
+  `$90A4AB`):
+  ```
+  if n == 0 || $0FB2 == 0: return
+  if $B0 != 0: for X = n-1..0: if 1 <= timer[X] <= $7F: timer[X]--; return
+  $0FB2 = 0
+  for X = n-1..0:
+     tm = timer[X]; if tm & $80: continue
+     $0FB2++
+     if tm != 0: tm--; timer[X] = tm; if tm != 0: continue
+     if (s8)(cur - target) < 0: stamp(cur); cur++
+     else: cur--; stamp(cur)
+     timer[X] = cur == target ? $FF : rec[cur].delay
+     decrement-only loop over the remaining X (up: lower X; down: from the same X)
+     break
+  ```
+  One object fires per tick (highest X whose timer reached 0).
+- stamp(s) `$90A5D5` prepares record s (`$0FBA = $0FBE = col`, `$0FBC = row`, `$0FC0 = col + w`,
+  `$0FC2 = row + h`, `$B0` = shape + 2, `$AD` = `$7F:(row * width + col) * 2`); `$90A4AB` runs it: per cell with a
+  set bit `new = old ^ word; grid = new`; if the BG1 word changed and the cell is in the BG1 window
+  (`$0F8E <= row < $0F90`, `$0F92 <= col < $0F94`) queue (address `(col & 31) | (row & 31) << 5`, BG1 word),
+  same for BG2 (`$0F96/$0F98`, `$0F9A/$0F9C`, address | $0400). Before each cell: if `$1170` is negative, save
+  the position (`$1172`) and continue next frame. The queue is a 64-word ring (addresses `$11F6+Y`, data
+  `$1176+Y`), written in the NMI after the DMA queue (`$808422`), which also resets `$1170 = 10` every frame.
+- Window: rows start (VOFS + 1) >> 4, 15 rows; columns start HOFS >> 4, `$0FAE` columns ($11 by default).
 
 ## Open points
 
