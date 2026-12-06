@@ -146,7 +146,9 @@ playable map (frames 68-19233, 73 checkpoints):
   game (56 checkpoints with actors).
 
 Direct callers of `$809032` in the slice: `$8CBC31`/`$8CBC37` (name entry cursor), `$8FC619` (HUD portrait
-`$CD3F03`, from frame 18948), `$91CA8D` (frames 1634-15385, e.g. metasprite `$CD556B`; role not traced). In map
-frames the order is: NMI, reset, tile animation (budget cut), direct calls, display list, finalize. Not exercised
+`$CD3F03`, from frame 18948), `$91CA8D` (frames 1634-15385, e.g. metasprite `$CD556B`: lightning segments, see
+title.md). In map frames the order is: NMI, reset, tile animation (budget cut), direct calls, display list, finalize;
+in the title the lightning segments come before the budget cut (they are drawn in the actor pass `$8FAF5F`, the
+tile animation runs later in `$90983E`), verified frame by frame by re-evermore's title test. Not exercised
 and still unverified: reserve/unreserve, the `$0F3C` skip with pending uploads, queue lengths past one frame
 without reset.

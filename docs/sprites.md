@@ -406,9 +406,10 @@ Everything here goes through the normal actor path; the title has no sprite code
   then the OAM shadow `$7EAC42` (544 bytes). Tiles land at VRAM `$C000` and up (the OBJ base), assigned
   by the slot allocator above, so tile numbers in OAM are not stable between frames.
 - Composition: every actor is drawn by `sprite_compose` (`$809032`) from its metasprite (format above).
-- Lightning: script opcode `$B5` (`$8CEC1C`, 8 expressions) calls `$90DCE3`; the bolts are actors with
-  random offsets (`$80859B`, see docs/title.md "Lightning and random numbers"). Palette rows 12-13 come
-  from bank `$90` from frame 1636.
+- Lightning: script opcode `$B5` (`$8CEC1C`, 8 expressions) calls `$90DCE3`; the bolts are effect slots
+  (`$7E6387`), not actors, drawn segment by segment with direct `sprite_compose` calls (`$91CA8D`) and random
+  offsets (`$80859B`, see docs/title.md "Lightning and random numbers"). Palette rows 12-13 (OBJ palettes 4 and 5)
+  come from bank `$90` (`$BEB0` for the bolts, `$BED0` for the bolt head, later `$BEF0` for the copyright actor).
 - Copyright and "Press START" are actors loaded by `LOAD_NPC_B` (`$BA`) and animated with `SET_SPRITE`
   (`$78`); their fades are script opcode `$97`.
 - Opcode `$97` (`$8CE8B2`), 7 expressions p1..p7: for colours p6 .. p6 + p7 of the palette buffer

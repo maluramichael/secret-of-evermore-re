@@ -3,10 +3,11 @@
 What Secret of Evermore (Europe) shows from power-on to the title screen, where every graphic,
 palette, tilemap and register value comes from, and with which timing. Found by disassembling the
 boot code and checked against Mesen2 dumps of a cold boot. re-evermore reimplements it in
-`engine/scene/boot` and checks every frame against the dumps: the registers match in every frame
-1 to 2300, CGRAM and OAM in 1 to 1635, VRAM in every displayed frame up to 1636 (logo, map 97 with
-tile animation and streaming), and 11 checkpoints of the Slice-1 oracle (frames 68 to 1635). Open
-are the lightning, the title text, the sprites from frame 1636 and the Start path.
+`engine/scene/boot` (with `title_script*`) and checks every frame against the dumps, pass for pass (see "Lost
+ticks"): registers, VRAM, CGRAM and OAM are equal in every frame 1 to 2616 without input (lightning, title text,
+copyright, "Press START" and their fades included), and with Start at frame 2200 up to the switched-off frame
+before the name entry. Open is the last pass of the no-input run (frames 2617-2621, the HUD from `UPD_LAYERS`) and the
+attract sequence after it.
 
 Reference code: [`soe/title.py`](../soe/title.py) (logo decoder and schedule, dump driver,
 verification). Address conventions as in [rom.md](rom.md): `file = snes & 0x3FFFFF`.
@@ -243,7 +244,7 @@ on the generic engine runs: map loader, tile animation, actors, event scripts (i
 - Copyright and "Press START" are sprites; their palettes fade through the CGRAM queue in steps every
   two frames: copyright in at 1862-1884, out at 2037-2059; "Press START" in at 2099-2121.
 
-### VRAM of the title scene (reimplemented, every displayed frame 507-1636 matches)
+### VRAM of the title scene (reimplemented, every displayed frame 507-2616 matches)
 
 Frames 387-506 are in forced blank; the loader's single steps are not reproduced there, only their
 result from frame 507 on (BG1 tilemap filled in 505/506, BG2 in 506/507; frame 506 catches the BG2
@@ -293,8 +294,19 @@ passes per 50 frames in 1700-1750, 2000-2150. Then a frame shows the state of th
 probe (`tools/mesen/title_lag_trace.lua`) shows the NMI interrupting the main loop in actor code
 (`$8FA1xx`, `$909DEx`), not in the frame wait `$80858F`: these are real overruns that depend on CPU
 cycles. A reimplementation without a CPU can follow the passes (one per frame) but not predict which
-frames the original drops; comparisons after frame 1636 have to map oracle frame F to pass
-`ticks(F)`.
+frames the original drops.
+
+`tools/mesen/title_sprite_probe.lua` logs every NMI with the pass counter `$0B19`, `$D9`/`$0F3C` and the queue
+indices; `tools/title_passes.py` turns the log into `nmi.txt` (per frame: the NMI before it, whether the pass was
+complete, how many CGRAM queue entries it sent) and `passes.txt` (per pass: frames since the previous pass). With these
+a frame maps exactly to a pass: frame F shows the state after pass t of its NMI; when that NMI came in the middle of
+pass t (`$D9` = 0), OAM and sprite tiles are still those of pass t - 1 (they only go out after the finalize), CGRAM is
+t - 1 plus the queue entries pass t had made so far (the CGRAM queue is gated by `$0F3E` only), and the BG queues
+(`$013B` ring, stamp words, gated by `$0F3C` only) are half sent.
+
+Passes at the end of the title: after the last pass the idle loop `$8F97C8` waits for an NMI, then `$8EE563` waits for
+the next one before its first step, so the fade-out starts one frame later than a pass-per-frame model suggests
+(Start at 2200: brightness E in frame 2205).
 
 ### Camera and the event script of map 97
 
@@ -322,11 +334,37 @@ read from the dumps, not from the script.
 
 ### Lightning and random numbers
 
-The lightning segments are drawn by `$91CA90` with random offsets from `$80859B`, a 4-byte
-add-with-carry generator over `$0133-$0139`. The seed comes from PPU counters and open bus at reset
-(`$8081A1`); with the Slice-1 oracle setup it is `FA 75 97 EF C8 B9 CD B6` at frame 507. Real hardware
-gives other seeds, so the lightning differs from console to console; a reimplementation has to take
-the seed as a parameter.
+The lightning is an effect, not an actor: script opcode `$B5` (`$8CEC1C`, 8 expressions: type, owner, start x, y,
+z, target x, y, lifetime) calls `$90DCE3`, which takes the next of 8 effect slots (`$2C` bytes at `$7E6387`, ring
+pointer `$0EC4`, taken even if busy). Type `$1A` (record `$90:DB19`) loads OBJ palette `$90:BEB0` through `$90CDA3`
+(cache `$127A`, rows searched 4, 5, 0, 1, 2; free rows 4, 5, 0, 1 after `$90CE43` drops rows no actor's +`$75`
+names) and sets handler `$14`. At the end of the actor pass `$8FAF5F`, `$90DE81` runs every live slot in slot order:
+`$90DFCC` decrements the lifetime (frees the slot below 0) and draws the bolt with `$91CA79`: from the start point
+towards the target (screen pixels), while max(|dx|, |dy|) >= 12, a direction from `$80AEAB` (256 steps, octant
+division through `$4204` and the table `$80:8B25`) is shifted by ((r & `$7F`) >> 1) - `$20` with the carries of the
+65816, rounded to multiples of 8, and the segment (metasprite, dx, dy) comes from the 7-byte table `$C9:060A`. Each
+segment is a direct `sprite_compose` call (`$91CA8D`). In the pass these come before the tile animation takes its
+share of the sprite budget (`$90A288`) and before the display list.
+
+Random numbers come from `$80859B`, a 4-word add-with-carry generator over `$0133-$0139`; the carry on entry matters.
+The seed comes from PPU counters and open bus at reset (`$8081A1`); with the Slice-1 oracle setup it is
+`FA 75 97 EF C8 B9 CD B6` at frame 507. Draws per pass, in order: the event scripts (carry clear), one draw in
+`$8FDC7A` (from `$8FDBDE`), the bolt segments (carry set), and then the idle loop `$8F97C8`, which draws as often as
+the rest of the frame allows (path search for actors, 0 to 3 times). The idle draws cannot be predicted without a
+cycle model, so re-evermore takes the state at the start of every pass from the script trace in its test. The
+carry of the `$8FDC7A` draw is left by `$8FDBFD`, which counts passes that took more than one frame (`$107C`): on the
+third such pass in a row it compares the active actor count `$1072` with the limit `$1078` and leaves carry set when
+the count is at least 5 (once in the no-input run, pass `$4D0`). Rarely `$8FDBDE` itself draws twice (timer `$0E9A`,
+frames 1602, 1783, 2103, ...), never during the lightning.
+
+The actors of the title (`LOAD_NPC_B` id `$20`, record `$8E:BDB2`, three times): blocks of `$8E` bytes from
+`$7E3DE5` with the free list `$3DE3`, the waiting list `$3DE1` and the chain `$3DDF` (anchors `$3D85`, `$3D83`,
+`$3D81`, link +`$5E`); `$8FB055` fills the block, `$8FC446` moves it to the chain and starts the action of record
++`$32`, `$90CD19` gives palette row 4 without a palette. The bolt head (anim `$CA:5DA3`) loads `$90:BED0` into row 5
+through animation opcode `$4B`, the copyright/"Press START" actor `$90:BEF0`. Their fades are opcode `$97`
+(`$8CE8B2`): colours p6 to p6 + p7 of the palette buffer `$7E6187`, blended towards colour p5 by p4/256 (`$90D36F`,
+0 = source, `$100` and up = target), then p1-p3 added per channel with clamping, written to `$7E65F1` and queued, p7
+colours (one less than computed).
 
 ### Timing of the pan
 
@@ -368,11 +406,7 @@ With an empty SRAM the game skips the title menu and goes straight to the name e
 
 ## Open
 
-- VRAM from frame 1637: title text written into the BG1/BG2 tilemaps by the lightning, sprite tiles
-  (VRAM `$C000`, `$D400`) through the lists `$15D8`/`$163E`.
-- Sprites and their palettes from frame 1636 (lightning, copyright, "Press START"): actor engine and
-  the palette fade of the CGRAM queue.
-- The camera path (start frame 507, one pixel per frame, 512 right, 528 up) is taken from the dump;
-  the event script of map 97 that drives it is not decoded.
+- The last pass of the no-input run (frames 2614-2617): `CALL_ABS24b $23ED` sets flag `$497` and runs `UPD_LAYERS`
+  (layer registers from `$0F82-$0F85`, the HUD), sent through the BG queue over three lag frames; CGRAM 8-15 at 2620,
+  `$8F` at 2621. After it the game loads map 49 and plays an attract sequence (maps 24, 10, 25, ...).
 - The soft-reset path (`$80B5B1`, sound through `$8C84F1`) was read in the code but not run.
-- What runs after "Press START" without input (attract demo) was not recorded past frame 2600.
