@@ -275,8 +275,13 @@ The low nibble of record word 2 holds the blocking bits of a cell:
 Evidence: map 56 (83 x 91 = 7553 cells) has nibble 0 on 1393 cells, `0xF` on 5709 cells
 and other values on 451 cells. As an overlay on the rendered map, nibble 0 covers the
 paths and clearings and `0xF` the dense foliage and the void border. Verified on map 56
-only. The upper 12 bits of word 2 are not decoded. `soe/mapdata.py::collision_grid`
-extracts the grid (treating any non-zero nibble as solid).
+only. `soe/mapdata.py::collision_grid` extracts the grid (treating any non-zero nibble as
+solid).
+
+The full word (level bits 4-5, level-free bit 6, actor-specific blocking in bits 8-11,
+priority bit 12, stairs and currents bit 13, step trigger bit 14, button trigger bit 15)
+and the pixel shapes of the nibbles `0x1-0xE` (tables `$9097DA`/`$9097FA`) are decoded
+from the movement code in [movement.md](movement.md), verified frame by frame on map 70.
 
 ## Tile graphics (tileset)
 
@@ -468,9 +473,12 @@ XOR result points at a valid record).
 - CHR and palettes exactly at loader return (dump hook on the loader's RTS instead of a frame delay).
 - The in-game routine of the 16-mode tile codec.
 - Header bytes `+0x00`, `+0x01`, `+0x08` to `+0x0C`.
-- Collision values `0x1-0xE` and the upper bits of record word 2.
-- The dynamic OBJ priority change behind the walk-behind effect.
-- Camera clamp on maps other than 56.
+- Collision values `0x1-0xE` and the upper bits of record word 2: decoded in
+  [movement.md](movement.md); not yet checked on maps other than 70.
+- The dynamic OBJ priority change behind the walk-behind effect (the actor's `+$3C` is the
+  cell word under it, bit 12 decides the priority, see [movement.md](movement.md)).
+- Camera clamp: the rule is in [movement.md](movement.md) (`$909E98`, window `$23E9-$23EF`);
+  the values per map come from the map scripts and are only measured on maps 56 and 70.
 
 ## Address quick reference
 
