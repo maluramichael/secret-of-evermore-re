@@ -136,7 +136,7 @@ Berührungsangriffe (`$8FB4E0`, nur bei `+$16 & $C000`): nur Code, die Guardbots
 ```
 Zeile  = Wort[$8FBA44 + (((Ausweichen(Ziel) + 1) >> 1) & $FFFE)]
 Treffer = Satz(Angreifer) +$21 + 1
-          Partner als Ziel (Ziel ^ $01BE = $0F44) und Satz +$07 Bit 1: stattdessen +$21 - 30   (nur Code)
+          Partner als Ziel (Ziel ^ $01BE = $0F44) und Satz +$07 Bit 1: stattdessen +$21 - 29   (nur Code, $FFE2 mit Übertrag 1)
           Angreifer nicht Junge/Hund und $2262 Bit 5: -10                                      (nur Code)
 Treffer = min(100, max(0, Treffer)) & $FFFC
 Schwelle = Wort[$8F0000 + Zeile + Treffer / 2]
@@ -277,8 +277,8 @@ Die Routine läuft je Bild aus `$8FCBB3`. X ist das Opcode-Byte am Animationszei
 |---|---|---|
 | 0 | neu | |
 | 3 | beim Laden um das Ziel ausweichen | `$8FDB76` |
-| 4 | stehen bis `+$7A`: `$0B19 + 20 + (rng & $7F)` | `$8FD8F5` |
-| 5 | in Zufallsrichtung gehen (`rng & $0C`) bis `+$7A`: `$0B19 + 30 + ($0134 & $3F)` | `$8FD90F` |
+| 4 | stehen bis `+$7A`: `$0B19 + 20 + (rng & $7F)` plus Übertrag des Zugs | `$8FD8F5` |
+| 5 | in Zufallsrichtung gehen (`rng & $0C`) bis `+$7A`: `$0B19 + 30 + ($0134 & $3F)` plus Übertrag des Zugs | `$8FD90F` |
 | 6 | zurück zur Heimat | `$8FDA51` |
 | 7 | Angriff läuft | `$8FDBC7` |
 | 8 | auf das Ziel zugehen | `$8FDA17` |
