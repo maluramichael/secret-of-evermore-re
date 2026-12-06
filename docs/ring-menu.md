@@ -65,9 +65,9 @@ Der Statusring hat an dieser Stelle **sechs** Einträge: Player Status, Action, 
 
 ## Auslösen
 
-1. Die Spielerroutine nimmt die Taste mit `TRB $0104`: Y (`$8FCD72`) setzt `$05A7` = `$4E89` und `$05A9 |= 2`. X (`$8FCD86`) setzt `$05A7` = `$4F37` und `$05A9 |= 4`, aber nur, wenn der Hund (`$4F47` = `+$10`) keines der Bits `$1021` trägt. Ohne Steuerung (zum Beispiel in einer Treffer-Reaktion) läuft die Routine nicht, die Taste verfällt.
+1. Die Spielerroutine nimmt die Taste mit `TRB $0104`: Y (`$8FCD72`) setzt `$05A7` = `$4E89` und `$05A9 |= 2`. X (`$8FCD86`) setzt `$05A7` = `$4F37` und `$05A9 |= 4`, aber nur, wenn der Hund (`$4F47` = `+$10`) keines der Bits `$1021` trägt. Ohne Steuerung (zum Beispiel in einer Treffer-Reaktion) läuft die Routine nicht. Der Druck bleibt dann in `$0104`, solange die Taste gehalten wird (`$80847A`), und verfällt erst beim Loslassen (nur Code).
 2. Die Hauptschleife prüft am Anfang des nächsten Durchlaufs (`$8EE4D9`): Bit 1 nimmt den Stapel `$8E998C` (Junge), Bit 2 `$8E9998` (Hund) nach DP `$97`, dann `JSL $8EA091`.
-3. `$8EA091` öffnet nur, wenn `$0106` (Helligkeit) ohne Bit 7 und mindestens 8 ist und `$05A9` Bit 0 frei ist. Während des Einblendens nach einer Seite bleibt Y also ohne Wirkung (Orakel: Aufrufe bei 20304, 20571, 20889, 21079 ohne Ring).
+3. `$8EA091` öffnet nur, wenn `$0106` (Helligkeit) ohne Bit 7 und mindestens 8 ist und `$05A9` Bit 0 frei ist. Während des Einblendens nach einer Seite ist Y also verloren: die Spielerroutine hat die Taste verbraucht, die Anforderung ist gelöscht (`$8EE4DC`), und `$8EA091` lehnt ab (Orakel: Aufrufe bei 20304, 20571, 20889, 21079 ohne Ring).
 
 `$8EA0B3` richtet ein: `$05A9 |= $8000`, Listen bauen (`$8E99D2`, `$8E9B6F`, `$8E9B3A`, `$8E9A86`), Gegner grau (`$90CCD8`), Karte abdunkeln (`$90D013`), `$143C` = Besitzer, Mitte `$0615` = x, `$0617` = y - 13, gemerkten Ring aus `+$90` der Figur nehmen (leere Ringe überspringen), Symbole laden (`$8EAEBC`), Öffnen (`$8EB0CF`).
 
@@ -231,6 +231,8 @@ Ruheradius ist 42 (`$2A`). Jede Zeile "Bild" zeichnet einmal und wartet ein Vide
 ### Öffnen (`$8EB0CF`)
 
 Klang `$01`. Ziel `t` = gewählt * 256 div n.
+
+Der erste Winkel wird nicht maskiert: `$8EB102` speichert `t + $54` als Wort (Orakel 20597: `$061B` = `$0129`), erst die Schleife rechnet `& $FF`. Die Positionen sind davon unberührt, ein Vergleich von `$061B` nicht.
 
 | Bild (Orakel) | R | a |
 |---|---|---|
@@ -460,6 +462,12 @@ Orakel (14 Befehle, Bild und Parameter): 20158 `01`, 20330 `01`, 20374 `03`, 205
 
 P1 vor P2 vor P3 und P4; P5 bis P7 danach unabhängig voneinander.
 
+P2, P4 und P6 vergleichen mit dem Lauf `oracle`. Für die Tests von re-evermore wird er dorthin geschrieben, wo sie lesen (wie `trace-map70`):
+
+```
+uv run python tools/field/ring_probe.py oracle <re-evermore>/.local/oracle <re-evermore>/.local/ring/oracle
+```
+
 | Paket | Inhalt | Fertig, wenn |
 |---|---|---|
 | P1 Listen und Einträge | reine Funktionen: Stapel, Ringlisten aus dem Inventar, Eintragssätze aus der ROM, Titelzeile mit Zusatz | WRAM von Prüfpunkt 78 ergibt Status `16 1A 1C 1E 22 26` und Waffen `40`, Alchemie und Gegenstände leer; mit den Pokes aus `run2`/`run3` die Listen und Titel wie in `ring.txt` ("Barrier × 0", "Bronze Axe 200^25", "Petals × 2", "Shell Plate 0^4") |
@@ -467,7 +475,7 @@ P1 vor P2 vor P3 und P4; P5 bis P7 danach unabhängig voneinander.
 | P3 Anbindung ans Feld | Y und X, Öffnungsbedingung, Pause, Wiederanlauf, Kamera | `$0B19` steht genau in den sechs Bereichen der Tabelle; Junge und Roboter nach jeder Sitzung wie im Orakel; kein Zufallszug außer in der Zielwahl |
 | P4 Ausgabe des Rings | OAM, Symbolanimation, Paletten, Titelfenster mit Rahmen und Muster, OBJ-Zeichen | Prüfpunkte 79, 81, 85, 87, 89, 91, 92 pixelgleich, CGRAM gleich; OAM-Schatten `$7EAC42` je Durchlauf gleich `frames.bin` in 20158 bis 20183, 20363 bis 20376, 20692 bis 20715, 21138 bis 21190 |
 | P5 Zielwahl | Kandidaten, Pfeil, Titel, Rückkehr | Prüfpunkt 86 pixelgleich, Rückkehr bei 20686 mit gleicher OAM |
-| P6 Seiten | gemeinsamer Ablauf, Player Status, Weapon Skill, Window Prefs, Control Prefs, Rückkehr aufs Feld | Prüfpunkte 80, 82, 83, 84, 88, 90 pixelgleich mit gleichen Registern; Helligkeit je Bild wie in der Takttabelle; Bild 20318 nach der Rückkehr gleich |
+| P6 Seiten | gemeinsamer Ablauf, Player Status, Weapon Skill, Window Prefs, Control Prefs, Rückkehr aufs Feld | Prüfpunkte 80, 82, 83, 84, 88, 90 pixelgleich mit gleichen Registern; Helligkeit je Bild wie in der Takttabelle; Bild 20318 nach der Rückkehr gleich `shot_20318`/`state_20318_*` des Laufs `oracle` (kein Prüfpunkt des Orakels) |
 | P7 Ton | Klänge aus Ring und Seiten | die 14 Befehle `$04` mit Bild und Parameter gleich `snd.txt` |
 | P8 ohne Orakelstand | Action, Seite des Hundes, Hunde-Ring, Alchemie-, Gegenstands- und Ausrüstungsringe | vorher Entscheidung: neue Prüfpunkte im Slice-Orakel (mindestens "Action", denn es steht im Statusring des Slice) oder Prüfung gegen die gesetzten Läufe |
 
