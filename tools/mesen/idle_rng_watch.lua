@@ -4,12 +4,12 @@
 --   P <frame> <line> <mc> <tick>                      main-loop pass starts ($8EE41F)
 --   N <frame> <line> <mc>                             NMI
 --   R <frame> <line> <mc> <caller> <carry> <idle>     call of the generator $80859B (idle = 1 inside $8F97C8)
---   E <frame> <line> <mc> <caller> <$0100> <actors> <sprites> <ops> <dma> <blocks> <state>
+--   E <frame> <line> <mc> <caller> <$0100> <actors> <sprites> <ops> <dma> <blocks> <state> <$3BC3> <$3BC5>
 --                                                     idle loop entry; sprites = OAM entries of the pass ($D3/4 before
 --                                                     $808FED), ops = script opcodes since the last entry, dma = bytes
 --                                                     of the DMAs started since the last entry, state = hash of the
 --                                                     random words, pass counter, control and actor blocks
---   X <frame> <line> <mc> <$0100> <dispatches> <draws> <hungry> <blocks>
+--   X <frame> <line> <mc> <$0100> <dispatches> <draws> <hungry> <blocks> <$3BC3> <$3BC5>
 --                                                     idle loop exit; hungry = blocks that would draw if the search
 --                                                     phase $8FA47B ran on them again
 --   blocks: six control blocks "holder:flags:points:cursor:count" joined with "," (holder 0 = unused)
@@ -136,8 +136,8 @@ exec(0x8F97C8, function()
   local sp = st["cpu.sp"]
   local ret = emu.read(sp + 1, W) | (emu.read(sp + 2, W) << 8) | (emu.read(sp + 3, W) << 16)
   idle, disp, draws = true, 0, 0
-  log:write(string.format("E %d %d %d %06X %d %d %d %d %d %s %s\n", f, line, mc, (ret - 3) & 0xFFFFFF, r16(0x0100),
-    r16(0x1072), sprites, ops, dma, blocks(), state()))
+  log:write(string.format("E %d %d %d %06X %d %d %d %d %d %s %s %d %d\n", f, line, mc, (ret - 3) & 0xFFFFFF, r16(0x0100),
+    r16(0x1072), sprites, ops, dma, blocks(), state(), r16(0x3BC3), r16(0x3BC5)))
   ops, dma = 0, 0
 end)
 exec(0x8F980F, function() disp = disp + 1 end)
@@ -145,7 +145,8 @@ exec(0x8F9812, function()
   if not idle then return end
   local f, line, mc = now()
   idle = false
-  log:write(string.format("X %d %d %d %d %d %d %d %s\n", f, line, mc, r16(0x0100), disp, draws, hungry(), blocks()))
+  log:write(string.format("X %d %d %d %d %d %d %d %s %d %d\n", f, line, mc, r16(0x0100), disp, draws, hungry(),
+    blocks(), r16(0x3BC3), r16(0x3BC5)))
 end)
 exec(0x80859B, function()
   local f, line, mc, st = now()

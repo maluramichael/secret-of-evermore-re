@@ -87,6 +87,8 @@ Zwei Dinge müsste ein Modell taktgenau liefern.
 1. **Wann beginnt die Schleife?** Das ist die Dauer des ganzen Hauptdurchlaufs (49174 bis 368168 Takte). Eine Ausgleichsrechnung über Figuren, Sprites, Skriptbefehle, DMA-Bytes, Zufallsaufrufe und Suchblöcke liegt über 13949 Durchläufe im Median 6206 Takte daneben, bei 95 % bis 25816, höchstens 190836. Durchläufe mit denselben Anzahlen unterscheiden sich im Median um 15296 Takte.
 2. **Was kostet eine Suche?** Zwischen zwei Zügen eines Durchlaufs liegen 10510 bis 311756 Takte (Median 51664), je nach Gelände, Spur und den Glättungsphasen dazwischen.
 
+Direkt auf die Zugzahl gerechnet: Die beste Regel über die Anzahlen und die Steuerblöcke (an denselben Daten angepasst und bewertet) trifft nur 59,2 %. Das ruht auf wenigen Fällen: Nur 184 von 14032 Durchläufen teilen sich ihren Schlüssel mit einem anderen. In 75 von 84 solchen Gruppen ist die Zugzahl verschieden.
+
 Nötig wäre eine Genauigkeit von wenigen Takten: Der knappste gemessene Abstand zwischen einem Zug und dem folgenden NMI ist 94 Takte, eine Scanline sind 1364. In diese Zeit gehen die Taktzahl jedes Befehls je nach Speicherbereich, WRAM-Refresh, DMA, HDMA und der NMI-Handler ein.
 
 Das grobe Modell oben beweist nicht, dass kein besseres existiert. Es zeigt die Größenordnung: Ein Modell, das die Zahl exakt trifft, muss die Takte des Originalcodes Befehl für Befehl mitzählen. Die Engine führt diesen Code nicht aus. Damit gilt: ohne Emulation nicht möglich, und eine Emulation zur Laufzeit ist ausgeschlossen.
@@ -95,7 +97,7 @@ Das grobe Modell oben beweist nicht, dass kein besseres existiert. Es zeigt die 
 
 1. **Spiel:** Keine Nachbildung der Aufrufzahl, auch keine Näherung. Eine feste Suchrunde je Durchlauf bleibt. Formeln und Schwellen der Würfe bleiben die des Originals, nur die Zufallsfolge ist eine andere. Dass sich damit auch die Wahrscheinlichkeiten nicht merklich ändern, ist eine Annahme (die Güte des Generators ist nicht geprüft).
 2. **Tests, Kampf:** Die vorhandene Naht reicht: vor Durchlauf F die vier Wörter aus `trace.csv` bei Bild F-1 setzen ([combat.md](combat.md), Prüfnaht).
-3. **Tests, Hund und Wegsuche:** Eine zweite Naht kann die Zahl der Suchsprünge je Durchlauf aus dem Orakel übernehmen (`$8F980F`, Spalte `dispatches` der X-Zeilen) und dazu `$3BC3/$3BC5` beim Austritt, weil die Phase auch ohne Sprünge weiterläuft. Damit sollten Spur und Zufall Schritt für Schritt folgen, statt wie jetzt abzuweichen. Nicht in der Engine geprüft, Annahme.
+3. **Tests, Hund und Wegsuche:** Eine zweite Naht kann die Zahl der Suchsprünge je Durchlauf aus dem Orakel übernehmen (`$8F980F`, Spalte `dispatches` der X-Zeilen) und dazu `$3BC3/$3BC5` beim Austritt (die letzten zwei Spalten der X-Zeilen), weil Block und Phase auch ohne Sprünge weiterlaufen. Die oben ausgewerteten Läufe haben diese zwei Spalten noch nicht, für die Naht neu aufzeichnen. Damit sollten Spur und Zufall Schritt für Schritt folgen, statt wie jetzt abzuweichen. Nicht in der Engine geprüft, Annahme.
 4. **docs/architecture.md:** Den Unterschied benennen: "Das Spiel würfelt anders als das Original, weil dessen Zufall an der freien Rechenzeit hängt. Tests übernehmen den Zufall aus dem Mitschnitt. Beleg: secret-of-evermore-re docs/rng.md."
 
 ## Offen
