@@ -108,7 +108,7 @@ Die Werte des Jungen setzt `$8F8388` aus Stufentabellen in Bank `$8C` (maximale 
 | Spieler | `$8FB23E` | 1 | Leerlaufzeit |
 | Leerlaufschleife | `$8FA4CF` | 1 | Wegsuche, hängt von der Rechenzeit ab |
 
-Die Leerlaufschleife (`$8F97C8`) baut die Engine nach Entscheidung nicht nach. Deshalb gibt es "gleiche Treffer bei gleichen Eingaben" nur mit einer Prüfnaht (unten).
+Die Leerlaufschleife (`$8F97C8`) baut die Engine nach Entscheidung nicht nach. Deshalb gibt es "gleiche Treffer bei gleichen Eingaben" nur mit einer Prüfnaht (unten). Beleg und Messung: [rng.md](rng.md).
 
 ## Treffer
 
