@@ -129,8 +129,8 @@ Unten (nächste Art) und oben (vorige) laufen im Kreis und überspringen leere L
 
 ### Listenaufbau
 
-- **Status Junge** (`$8E9A86`): `$16` Player Status, `$1A` Action, `$1C` Control Prefs, `$1E` Window Edit, `$22` Targeting, `$24` Alchemy nur wenn `$2258`, `$225A` oder `$225C` ungleich 0, `$20` Equipment nur wenn ein Byte in `$231D-$233F` ungleich 0, `$26` Weapon Skill.
-- **Status Hund** (`$8E9AEF`): `$18`, `$1A`, `$1C`, `$1E`, `$22`, `$20` nur wenn `$2341-$2343` ungleich 0.
+- **Status Junge** (`$8E9A86`): `$16` Player Status, `$1A` Action, `$1C` Control Prefs, `$1E` Window Edit, `$22` Targeting, `$24` Alchemy nur wenn `$2258`, `$225A` oder `$225C` ungleich 0, `$20` Equipment nur wenn ein Byte in `$231D-$2340` ungleich 0 (die Schleife liest Wörter ab `$231D` bis `$233F`), `$26` Weapon Skill.
+- **Status Hund** (`$8E9AEF`): `$18`, `$1A`, `$1C`, `$1E`, `$22`, `$20` nur wenn ein Byte in `$2341-$2344` ungleich 0 (Wörter bis `$2343`).
 - **Waffen** (`$8E99D2`): X von `$1A` bis 2, wenn besessen (Byte `$C5000A,X`, Maske `$C50026,X`, also `$22DA/$22DB`). ID `$40` für die Bazooka, sonst `$C4001E[$C43EB4[X]]`. Bei jedem Öffnen ist die angelegte Waffe (`$0ABA`) gewählt.
 - **Alchemie** (`$8E9B3A`): die neun Plätze `$0ADA` bis `$0AD2` in dieser Reihenfolge; Bit 7 = leer, sonst ID `$C50215[Wert]` (Wert als Byteversatz).
 - **Gegenstände** (`$8E9B6F`): zuerst `$9E` Pouch, wenn `$8CC7BB` oder `$8CC7DE` ungleich 0 liefern (Bedeutung offen), dann je vorhandenem Verbrauchsgut `$2315 + n` (n = 0 bis 7) die ID `$C50114[n]`.
@@ -232,7 +232,7 @@ Ruheradius ist 42 (`$2A`). Jede Zeile "Bild" zeichnet einmal und wartet ein Vide
 
 Klang `$01`. Ziel `t` = gewählt * 256 div n.
 
-Der erste Winkel wird nicht maskiert: `$8EB102` speichert `t + $54` als Wort (Orakel 20597: `$061B` = `$0129`), erst die Schleife rechnet `& $FF`. Die Positionen sind davon unberührt, ein Vergleich von `$061B` nicht.
+Der erste Winkel wird nicht maskiert: `$8EB102` speichert `t + $54` als Wort (Orakel 20597: `$061B` = `$0129`), erst die Schleife rechnet `& $FF`. Ebenso unmaskiert speichern `$8EB19B` (`a - 4`) und `$8EB232` (`t - 4`): bei Winkel 0 steht `$FFFC` in `$061B` (Orakel 21185, 21211). Die Positionen sind davon unberührt, ein Vergleich von `$061B` nicht.
 
 | Bild (Orakel) | R | a |
 |---|---|---|
@@ -267,9 +267,10 @@ Danach läuft die Titelroutine neu (ein Bild mit dem neuen Winkel, im nächsten 
 |---|---|
 | unten (`$8EB19B`) | 1 Bild (21, a - 4), dann Öffnen wie oben mit der neuen Liste (Klang `$01`) |
 | oben (`$8EB1DA`, dann `$8EB232`) | Hinausfliegen (Klang `$02`, 21 Bilder), neue Liste, dann (21, t - 4), (42, t), (44, t) |
-| Unterring öffnen und verlassen, neu laden (nach der Zielwahl) | nur `$8EB232`: (21, t - 4), (42, t), (44, t); kein Klang |
+| Unterring öffnen, neu laden (nach der Zielwahl) | nur `$8EB232`: (21, t - 4), (42, t), (44, t); kein Klang |
+| Unterring verlassen (`$8EA36C`) | 1 Bild `$8EB19B` (21, a - 4) noch mit der Liste des Unterrings, dann `$8EB232` mit der Liste darunter; kein Klang |
 
-Orakel: unten in Durchlauf 21138, Waffenring öffnet 21139 bis 21161; Unterring in 21185, Name in Durchlauf 21189. Oben ist gesetzt gemessen (`run3` 20200).
+Orakel: unten in Durchlauf 21138, Waffenring öffnet 21139 bis 21161; Unterring in 21185, Name in Durchlauf 21189; verlassen in 21211 (`$8EB19B`, Liste `$0C91`), `$8EB232` 21212 bis 21214 (Liste `$07A4`). Oben ist gesetzt gemessen (`run3` 20200).
 
 ### Schließen
 
@@ -280,7 +281,7 @@ Y in der Eingabeschleife in Bild C (Orakel 20692): Klang `$02`, in C bis C+20 je
 ### Weiteres
 
 - Jedes Symbol wird bei jedem Zeichnen um einen Takt animiert (`$9080D2`, Blöcke `$06A3 + 16 i`), auch das blinkende.
-- Blinken: Eintrag `$0BFB` wird nicht gezeichnet, solange `$0100 & 8` (8 Bilder an, 8 aus).
+- Blinken: Eintrag `$0BFB` wird nur gezeichnet, solange Bit 3 von `$0100` gesetzt ist; bei gelöschtem Bit fehlt er (`$8EB4D4`, `BEQ` überspringt die Zeichnung; in `run2` und `run3` fehlt er in 55 Durchläufen, alle mit gelöschtem Bit). 8 Bilder an, 8 aus.
 - Angelegt-Markierung: Metasprite `$D146E6` an der Symbolposition, Attribut `$3C`, vor dem Symbol (`$8EB476`; weitere Varianten `$C500DB`, Paletten `$8EB506`).
 
 ## Grafik
