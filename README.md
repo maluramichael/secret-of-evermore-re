@@ -1,5 +1,9 @@
 # Secret of Evermore: reverse engineering
 
+[![Support me on Ko-fi](https://malura.de/assets/badge/kofi.svg)](https://malura.de/go/kofi?ref=secret-of-evermore-re)
+[![Check out my page](https://malura.de/assets/badge/malura.svg)](https://malura.de/go/site?ref=secret-of-evermore-re)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+
 Notes, labels and extraction tools for **Secret of Evermore** (Squaresoft, SNES, 1995).
 
 This is not a disassembly that rebuilds the ROM. It documents how the game stores its
@@ -102,4 +106,4 @@ Secret of Evermore is © 1995 Square Co., Ltd. This project is not affiliated wi
 endorsed by Square Enix. It contains no ROM data, graphics, text or audio from the game.
 Do not open issues or pull requests that include game data or links to ROMs.
 
-Code and documentation are released under the [MIT License](LICENSE).
+Code and documentation are released under the [Apache License 2.0](LICENSE). Please credit Michael Malura (malura.de) when you use this code, see [NOTICE](NOTICE).
