@@ -1140,6 +1140,42 @@ cp("dschungel-schritte-1", "boy at (552, 1080)")
 walkTo("dschungel-weg-2", 552, 968, "y", 300, 3)
 cp("dschungel-schritte-2", "boy at (552, 968), camera scrolled up")
 
+-- ==== Slice part 3: sniffing dog (L/R), the way out of the southern jungle, map 92 ====
+hold({ "l" }, 100)
+cp("dschungel-wittern", "L held: the dog goes to the sniffing point")
+hold({ "r" }, 60)
+cp("dschungel-wittern-r", "R held")
+idle(20)
+-- way to the exit at x 752..815, y 80..111 (step trigger of map 56 that loads map 92), waypoints from a
+-- search with re-evermore's movement code that keeps away from the plants
+walkTo("w56-01", 544, 952, "x", 600)
+walkTo("w56-02", 592, 920, "x", 600)
+walkTo("w56-03", 728, 864, "x", 600)
+walkTo("w56-04", 696, 840, "y", 600)
+walkTo("w56-05", 632, 776, "y", 600)
+walkTo("w56-06", 520, 728, "y", 600)
+cp("dschungel-weg-west", "boy at (520, 728)")
+walkTo("w56-07", 512, 656, "y", 600)
+walkTo("w56-08", 672, 568, "y", 600)
+walkTo("w56-09", 696, 432, "x", 600)
+cp("dschungel-weg-mitte", "boy at (696, 432)")
+walkTo("w56-10", 904, 424, "y", 600)
+walkTo("w56-11", 832, 264, "y", 600)
+walkTo("w56-12", 776, 192, "y", 600)
+cp("dschungel-ausgang", "boy below the exit")
+wait("karte92_laden", function() return map() == 92 end, 600, { "up" })
+wait("karte92_ein", function() return map() == 92 and not blank() and bright() >= 1 end, 600)
+cp("raptor-einblenden", "map 92 fades in")
+wait("karte92_hell", function() return bright() == 15 end, 200)
+cp("raptor-karte", "map 92, full brightness")
+idle(60)
+cp("raptor-szene", "anchor + 60 frames: the party walks in")
+-- the player has control when the script list ($2F28) stays empty
+wait("karte92_frei", stable(function() return rd16(0x2F28) == 0 end, 30), 1500)
+cp("raptor-kontrolle", "script list empty for 30 frames, the player has control")
+walkTo("w92-1", 232, 320, "y", 300)
+cp("raptor-schritte", "boy at (232, 320), before the ambush trigger at y 240..255")
+
 -- exploration (temporary steps for trying out a route go here)
 
 -- ==== steps end ====
