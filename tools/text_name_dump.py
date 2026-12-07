@@ -25,7 +25,7 @@ sys.path.insert(0, str(ROOT))
 from soe import title  # noqa: E402
 
 BTN = ["a", "b", "x", "y", "l", "r", "select", "start", "up", "down", "left", "right"]   # slice_oracle.lua
-ORACLE = Path(__file__).resolve().parents[2] / "re-evermore/.local/oracle/trace.csv"
+ORACLE = Path(__file__).resolve().parents[2] / "re-evermore/.local/oracle/trace.csv"  # checkout next to this one
 # The oracle's inputs from power-on to the end of the boy's name entry ("Boy", then START), one frame each, frozen
 # from its run of 06.12.2026 (the oracle rewrites trace.csv on every run). Default unless --trace is given.
 INPUTS_BOY = "2153:start,2154:start,2289:up,2290:up,2297:up,2298:up,2305:up,2306:left,2313:left,2314:left,2321:left,2322:left,2329:left,2330:left,2337:left,2338:left,2345:left,2346:left,2353:left,2354:left,2361:left,2362:left,2369:left,2370:left,2377:left,2378:left,2385:left,2386:left,2393:left,2394:left,2401:left,2402:left,2409:left,2410:left,2417:left,2418:left,2425:left,2426:b,2427:down,2428:down,2435:down,2436:right,2443:right,2444:right,2451:right,2452:right,2459:right,2460:right,2467:right,2468:right,2475:right,2476:right,2483:right,2484:right,2491:right,2492:right,2499:right,2500:right,2507:right,2508:right,2515:right,2516:right,2523:right,2524:right,2531:right,2532:b,2533:down,2534:left,2541:left,2542:left,2549:left,2550:left,2557:left,2558:left,2565:left,2566:left,2573:left,2574:left,2581:left,2582:left,2589:left,2590:b,2600:start,2601:start"
