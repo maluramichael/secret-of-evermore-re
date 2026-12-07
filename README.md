@@ -2,6 +2,7 @@
 
 [![Support me on Ko-fi](https://malura.de/assets/badge/kofi.svg)](https://malura.de/go/kofi?ref=secret-of-evermore-re)
 [![Check out my page](https://malura.de/assets/badge/malura.svg)](https://malura.de/go/site?ref=secret-of-evermore-re)
+[![Join the Discord](https://malura.de/assets/badge/discord.svg)](https://malura.de/go/discord?ref=secret-of-evermore-re)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 Notes, labels and extraction tools for **Secret of Evermore** (Squaresoft, SNES, 1995).
@@ -108,16 +109,18 @@ Do not open issues or pull requests that include game data or links to ROMs.
 
 Code and documentation are released under the [Apache License 2.0](LICENSE). Please credit Michael Malura (malura.de) when you use this code, see [NOTICE](NOTICE).
 
+Bugs, questions, ideas: come to the [Discord](https://malura.de/go/discord?ref=secret-of-evermore-re).
+
 ## More reverse engineering projects
 
 | Project | Game | What it is |
-| --- | --- | --- |
-| [re-evermore](https://github.com/maluramichael/re-evermore) | Secret of Evermore (SNES) | A new C++ engine for Secret of Evermore (SNES) that converts your own ROM once and then runs on its own data. |
-| [re-sacredgold](https://github.com/maluramichael/re-sacredgold) | Sacred Gold (2004) | A from-scratch C++ engine for Sacred Gold (Ascaron, 2004) that runs on Windows XP and modern Windows and reads the original game data. |
-| [re-gruntz](https://github.com/maluramichael/re-gruntz) | Gruntz (1999) | A from-scratch C++ engine for Gruntz (Monolith, 1999) that runs on Windows XP and reads the original game data. |
-| [re-silver](https://github.com/maluramichael/re-silver) | Silver (1999) | A from-scratch C++ engine for Silver (Spiral House, 1999) that runs on Windows XP and reads the original game data. |
-| [re-nfsu](https://github.com/maluramichael/re-nfsu) | Need for Speed Underground (2003) | A from-scratch C++ engine for Need for Speed Underground (PC, 2003) that runs on Windows XP and reads the original game data. |
-| [re-stta](https://github.com/maluramichael/re-stta) | Starship Troopers: Terran Ascendancy (2000) | Full reverse engineering of Starship Troopers: Terran Ascendancy (2000), rebuilding the game function by function into a native executable |
-| [stta-community-patch](https://github.com/maluramichael/stta-community-patch) | Starship Troopers: Terran Ascendancy (2000) | Unofficial patch for Starship Troopers: Terran Ascendancy that restores missing menu texts, fixes the mouse and the startup crash, and runs on Windows XP |
-| [azeroth-survivors-re](https://github.com/maluramichael/azeroth-survivors-re) | World of Warcraft 1.12.1 | A survivors roguelite running on a from-scratch World of Warcraft 1.12.1 client engine (Rust + Bevy). |
-| [dll-proxy-generator](https://github.com/maluramichael/dll-proxy-generator) | Any (tool) | Creates a proxy dll which sits between the game and original dll |
+|---|---|---|
+| [re-evermore](https://github.com/maluramichael/re-evermore) | Secret of Evermore (SNES, 1995) | A new C++ engine that converts your own ROM once and then runs on its own data. |
+| [re-sacredgold](https://github.com/maluramichael/re-sacredgold) | Sacred Gold (2004) | A from-scratch C++ engine that reads the original game data. |
+| [re-gruntz](https://github.com/maluramichael/re-gruntz) | Gruntz (1999) | A from-scratch C++ engine that reads the original game data. |
+| [re-silver](https://github.com/maluramichael/re-silver) | Silver (1999) | A from-scratch C++ engine that reads the original game data. |
+| [re-nfsu](https://github.com/maluramichael/re-nfsu) | Need for Speed Underground (2003) | A from-scratch C++ engine that reads the original game data. |
+| [re-stta](https://github.com/maluramichael/re-stta) | Starship Troopers: Terran Ascendancy (2000) | The game rebuilt function by function into a native executable. |
+| [stta-community-patch](https://github.com/maluramichael/stta-community-patch) | Starship Troopers: Terran Ascendancy (2000) | Unofficial patch that restores missing menu texts and fixes the mouse and the startup crash. |
+| [azeroth-survivors-re](https://github.com/maluramichael/azeroth-survivors-re) | World of Warcraft 1.12.1 | A survivors roguelite running on a from-scratch WoW 1.12.1 client engine (Rust + Bevy). |
+| [dll-proxy-generator](https://github.com/maluramichael/dll-proxy-generator) | Any Windows game | A tool that creates a proxy DLL sitting between a game and the original DLL. |
