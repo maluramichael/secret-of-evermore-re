@@ -1175,6 +1175,15 @@ wait("karte92_frei", stable(function() return rd16(0x2F28) == 0 end, 30), 1500)
 cp("raptor-kontrolle", "script list empty for 30 frames, the player has control")
 walkTo("w92-1", 232, 320, "y", 300)
 cp("raptor-schritte", "boy at (232, 320), before the ambush trigger at y 240..255")
+-- the ambush: up into the trigger, tap B through the text, then stand still until the raptors have beaten the party
+wait("hinterhalt", function() return rd16(0x4EA5) <= 255 end, 300, { "up" })
+cp("hinterhalt-start", "the ambush script starts")
+press("hinterhalt-text", { "b" }, stable(function() return true end, 600), 700)
+cp("hinterhalt-kampf", "600 frames of tapping B")
+idle(900)
+cp("hinterhalt-kampf-2", "900 more frames, no input")
+wait("hinterhalt_ende", function() return map() == 81 end, 20000)
+cp("hinterhalt-ende", "map 81 after the defeat")
 
 -- exploration (temporary steps for trying out a route go here)
 
