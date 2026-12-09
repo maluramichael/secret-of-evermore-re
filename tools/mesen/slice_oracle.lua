@@ -38,6 +38,7 @@ local RES_MSS = os.getenv("SOE_RESUME_MSS") or ""
 local RES_TXT = os.getenv("SOE_RESUME_TXT") or ""
 local SRAM_IN = os.getenv("SOE_SRAM") or ""
 local LOAD    = os.getenv("SOE_LOAD") == "1"   -- with SOE_SRAM: from the title through the load menu into the game, then stop
+local DOG     = os.getenv("SOE_DOG") == "1"    -- resumed on the Player Status page: R to the dog's page and back, then stop
 local SHOTS   = tonumber(os.getenv("SOE_TRACE_SHOTS") or "0") or 0
 local TWRAM   = tonumber(os.getenv("SOE_TRACE_WRAM") or "0") or 0
 local MAXF    = tonumber(os.getenv("SOE_MAXFRAMES") or "200000")
@@ -1042,6 +1043,26 @@ ringTo("Player Status")
 cp("ring-player-status")
 pageOpen("Player Status")
 cp("ring-seite-player-status", "Boy's Stats")
+if DOG then
+  -- R on the page of the boy shows the page of the dog (fade out, page, fade in); R again goes back to the boy
+  hold({"r"}, 2)
+  wait("hund_aus_mitte", function() return bright() <= 8 end, 200)
+  cp("ring-hund-ausblenden-mitte")
+  wait("hund_schwarz", function() return blank() end, 200)
+  cp("ring-hund-schwarz")
+  wait("hund_ein_1", function() return not blank() end, 600)
+  cp("ring-hund-einblenden-1")
+  wait("hund_voll", function() return not blank() and bright() == 15 end, 200)
+  idle(20)
+  cp("ring-seite-hund", "The Dog's Stats")
+  hold({"r"}, 2)
+  wait("junge_aus_mitte", function() return bright() <= 8 end, 200)
+  wait("junge_schwarz", function() return blank() end, 200)
+  wait("junge_ein", function() return not blank() and bright() == 15 end, 600)
+  idle(20)
+  cp("ring-seite-junge-zurueck", "Boy's Stats again")
+  STEPS[#STEPS + 1] = { k = "do", fn = function() finish("done", 0) end }
+end
 closeMenu("Player Status")
 ringTo("Weapon Skill")
 cp("ring-weapon-skill")
