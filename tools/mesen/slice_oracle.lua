@@ -40,6 +40,7 @@ local SRAM_IN = os.getenv("SOE_SRAM") or ""
 local LOAD    = os.getenv("SOE_LOAD") == "1"   -- with SOE_SRAM: from the title through the load menu into the game, then stop
 local DOG     = os.getenv("SOE_DOG") == "1"    -- resumed on the Player Status page: R to the dog's page and back, then stop
 local ACTION  = os.getenv("SOE_ACTION") == "1"  -- resumed on the Player Status page: ring to Action, open its page, then stop
+local STEREO  = os.getenv("SOE_STEREO") == "1"  -- resumed on the Player Status page: ring to Control Prefs, SELECT twice (Mono, Stereo), then stop
 local SHOTS   = tonumber(os.getenv("SOE_TRACE_SHOTS") or "0") or 0
 local TWRAM   = tonumber(os.getenv("SOE_TRACE_WRAM") or "0") or 0
 local MAXF    = tonumber(os.getenv("SOE_MAXFRAMES") or "200000")
@@ -1070,6 +1071,20 @@ if ACTION then
   cp("ring-action")
   pageOpen("Action")
   cp("ring-seite-action", "Action page")
+  STEPS[#STEPS + 1] = { k = "do", fn = function() finish("done", 0) end }
+end
+if STEREO then
+  -- a resumed run starts with empty battery RAM, so $306000 = 0 (Stereo), unlike the full run (1, Mono)
+  ringTo("Control Prefs")
+  cp("ring-control-prefs")
+  pageOpen("Control Prefs")
+  cp("ring-seite-control-prefs", "Configuration 1, Stereo")
+  hold({"select"}, 2)
+  idle(40)
+  cp("ring-seite-control-prefs-mono", "SELECT: Mono")
+  hold({"select"}, 2)
+  idle(40)
+  cp("ring-seite-control-prefs-stereo", "SELECT again: Stereo")
   STEPS[#STEPS + 1] = { k = "do", fn = function() finish("done", 0) end }
 end
 ringTo("Weapon Skill")
