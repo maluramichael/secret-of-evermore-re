@@ -39,6 +39,7 @@ local RES_TXT = os.getenv("SOE_RESUME_TXT") or ""
 local SRAM_IN = os.getenv("SOE_SRAM") or ""
 local LOAD    = os.getenv("SOE_LOAD") == "1"   -- with SOE_SRAM: from the title through the load menu into the game, then stop
 local DOG     = os.getenv("SOE_DOG") == "1"    -- resumed on the Player Status page: R to the dog's page and back, then stop
+local ACTION  = os.getenv("SOE_ACTION") == "1"  -- resumed on the Player Status page: ring to Action, open its page, then stop
 local SHOTS   = tonumber(os.getenv("SOE_TRACE_SHOTS") or "0") or 0
 local TWRAM   = tonumber(os.getenv("SOE_TRACE_WRAM") or "0") or 0
 local MAXF    = tonumber(os.getenv("SOE_MAXFRAMES") or "200000")
@@ -1064,6 +1065,13 @@ if DOG then
   STEPS[#STEPS + 1] = { k = "do", fn = function() finish("done", 0) end }
 end
 closeMenu("Player Status")
+if ACTION then
+  ringTo("Action")
+  cp("ring-action")
+  pageOpen("Action")
+  cp("ring-seite-action", "Action page")
+  STEPS[#STEPS + 1] = { k = "do", fn = function() finish("done", 0) end }
+end
 ringTo("Weapon Skill")
 cp("ring-weapon-skill")
 pageOpen("Weapon Skill")
