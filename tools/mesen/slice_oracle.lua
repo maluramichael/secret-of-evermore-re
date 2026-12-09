@@ -37,6 +37,7 @@ local UNTIL   = os.getenv("SOE_UNTIL") or ""
 local RES_MSS = os.getenv("SOE_RESUME_MSS") or ""
 local RES_TXT = os.getenv("SOE_RESUME_TXT") or ""
 local SRAM_IN = os.getenv("SOE_SRAM") or ""
+local LOAD    = os.getenv("SOE_LOAD") == "1"   -- with SOE_SRAM: from the title through the load menu into the game, then stop
 local SHOTS   = tonumber(os.getenv("SOE_TRACE_SHOTS") or "0") or 0
 local TWRAM   = tonumber(os.getenv("SOE_TRACE_WRAM") or "0") or 0
 local MAXF    = tonumber(os.getenv("SOE_MAXFRAMES") or "200000")
@@ -793,6 +794,31 @@ idle(30)
 hold({"start"}, 2)
 wait("title_out_mid", function() return bright() <= 8 end, 100)
 cp("titel-ausblenden-mitte")
+if LOAD then
+  -- Title with a valid save: START leads to the load menu, B on the slot asks "Load this game?", B on Yes loads it.
+  wait("laden_menue_ein", function() return not blank() and bright() == 15 end, 600)
+  idle(10)
+  cp("laden-menue", "load menu, cursor on the last used slot")
+  hold({"b"}, 2)
+  wait("laden_frage_aus", function() return bright() <= 8 end, 100)
+  wait("laden_frage_ein", function() return not blank() and bright() == 15 end, 600)
+  idle(10)
+  cp("laden-frage", "Load this game?, pointer on Yes")
+  hold({"b"}, 2)
+  wait("laden_aus_mitte", function() return bright() <= 8 end, 100)
+  cp("laden-ausblenden-mitte")
+  wait("laden_schwarz", function() return blank() end, 100)
+  cp("laden-schwarz", "forced blank, the game loads the slot")
+  wait("laden_ein_1", function() return not blank() end, 600)
+  cp("laden-einblenden-1", "first visible frame of the loaded map")
+  wait("laden_ein_mitte", function() return not blank() and bright() >= 8 end, 100)
+  cp("laden-einblenden-mitte")
+  wait("laden_ein_voll", function() return not blank() and bright() == 15 end, 100)
+  cp("laden-voll", "full brightness")
+  idle(120)
+  cp("laden-kontrolle", "120 frames later, no input")
+  STEPS[#STEPS + 1] = { k = "do", fn = function() finish("done", 0) end }
+end
 -- Name entry (BG mode 4), boy
 wait("name_in", function() return not blank() and T.bgmode == 4 and bright() >= 1 end, 600)
 cp("name-junge-einblenden-1")
