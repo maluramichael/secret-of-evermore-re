@@ -12,7 +12,7 @@ relative to the working directory.
 
 | Variable | Used by | Meaning |
 |---|---|---|
-| `MESEN` | shell, `soe/*.py` wrappers | Path to the Mesen2 executable (on macOS `Mesen.app/Contents/MacOS/Mesen`) |
+| `MESEN` | shell, `soe/*.py` wrappers | Path to the Mesen2 executable (on macOS the wrappers also take `Mesen.app`, a shell needs `Mesen.app/Contents/MacOS/Mesen`) |
 | `SOE_ROM` | shell, `soe/*.py` wrappers | Path to your ROM, `Secret of Evermore (Europe).sfc` |
 | `SOE_OUT` | Lua scripts | Output directory, with trailing slash. Must exist. Each script has a default under `assets/dumps/` |
 | `SOE_MAPID` | hijack-based scripts | Map id to force (decimal) |
@@ -37,6 +37,11 @@ mkdir -p assets/dumps/snescall
 SOE_MAPID=16 SOE_OUT=assets/dumps/snescall/ \
   "$MESEN" --testRunner --noAudio "$SOE_ROM" tools/mesen/map_hijack.lua
 ```
+
+The scripts write files, so the `settings.json` next to the Mesen executable needs
+`Debug.ScriptWindow.AllowIoOsAccess`, otherwise a run hangs until its time limit.
+The steps for macOS are in
+[re-evermore docs/macos.md](https://github.com/maluramichael/re-evermore/blob/master/docs/macos.md#recording-the-original).
 
 The output directory must exist before the script runs: Lua `io.open` does not
 create directories. The wrappers create theirs. For `trace/` scripts that write to

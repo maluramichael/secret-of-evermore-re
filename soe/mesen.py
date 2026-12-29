@@ -3,20 +3,28 @@
 Every emulator run goes through run(): it holds a machine-wide lock (a locked file next to the Mesen
 executable), so parallel tools or agents queue instead of starting several emulators at once, and it
 runs Mesen without a window and at below-normal priority, because the machine is used for other
-things at the same time. Each run sits in a Windows job object with a hard memory cap (default 3 GB,
-SOE_MESEN_MEM_MB), so a runaway script cannot fill RAM and the page file.
+things at the same time. Each run has a hard memory cap (default 3 GB, SOE_MESEN_MEM_MB), so a runaway
+script cannot fill RAM and the page file: on Windows through a job object, elsewhere by watching the
+resident size of the process once a second.
+
+MESEN is the path of the executable; on macOS the path of Mesen.app does too. Lua scripts write files,
+so the settings.json next to the executable must allow that (re-evermore docs/macos.md).
 
     uv run python -m soe.mesen <script.lua> [timeout_s]      # ROM from SOE_ROM or the repo root
 """
 from __future__ import annotations
 
 import ctypes
-import msvcrt
 import os
 import subprocess
 import sys
 import time
 from pathlib import Path
+
+if sys.platform == "win32":
+    import msvcrt
+else:
+    import fcntl
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_ROM = ROOT / "Secret of Evermore (Europe).sfc"
@@ -26,7 +34,14 @@ def exe() -> Path:
     e = os.environ.get("MESEN")
     if not e:
         raise RuntimeError("MESEN is not set: set it to the path of the Mesen2 executable")
-    return Path(e)
+    path = Path(e)
+    if path.suffix == ".app":
+        path = path / "Contents" / "MacOS" / "Mesen"
+    return path
+
+
+def _memory_cap() -> int:
+    return int(os.environ.get("SOE_MESEN_MEM_MB", "3072")) * 1024 * 1024
 
 
 def _memory_job():
@@ -52,10 +67,66 @@ def _memory_job():
     job = k32.CreateJobObjectW(None, None)
     info = Extended()
     info.Basic.LimitFlags = 0x100 | 0x2000          # PROCESS_MEMORY | KILL_ON_JOB_CLOSE
-    info.ProcessMemoryLimit = int(os.environ.get("SOE_MESEN_MEM_MB", "3072")) * 1024 * 1024
+    info.ProcessMemoryLimit = _memory_cap()
     if not job or not k32.SetInformationJobObject(w.HANDLE(job), 9, ctypes.byref(info), ctypes.sizeof(info)):
         raise OSError(ctypes.get_last_error(), "could not create the Mesen memory job")
     return k32, job
+
+
+def _run_windows(cmd: list[str], env: dict, timeout: int, lock):
+    while True:                       # blocking wait, one Mesen per machine
+        try:
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            break
+        except OSError:
+            time.sleep(0.5)
+    k32, job = _memory_job()
+    try:
+        proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                creationflags=subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS)
+        if not k32.AssignProcessToJobObject(ctypes.c_void_p(job), ctypes.c_void_p(int(proc._handle))):
+            proc.kill()
+            raise OSError(ctypes.get_last_error(), "could not put Mesen into the memory job")
+        try:
+            out, err = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            raise
+        return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+    finally:
+        k32.CloseHandle(ctypes.c_void_p(job))
+        lock.seek(0)
+        msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+def _resident_bytes(pid: int) -> int:
+    ps = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True)
+    return int(ps.stdout.strip() or 0) * 1024
+
+
+def _run_posix(cmd: list[str], env: dict, timeout: int, lock):
+    fcntl.flock(lock, fcntl.LOCK_EX)  # blocking wait, one Mesen per machine
+    proc = None
+    try:
+        # Mesen inherits the lock, so it stays held if this process is killed while Mesen still runs.
+        proc = subprocess.Popen(["nice", "-n", "5", *cmd], env=env, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, pass_fds=(lock.fileno(),))
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                out, err = proc.communicate(timeout=1)
+                return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+            except subprocess.TimeoutExpired:
+                if _resident_bytes(proc.pid) > _memory_cap():
+                    raise MemoryError(f"Mesen used more than {_memory_cap() >> 20} MB (SOE_MESEN_MEM_MB)") from None
+                if time.monotonic() > deadline:
+                    raise subprocess.TimeoutExpired(cmd, timeout) from None
+    finally:
+        if proc and proc.poll() is None:
+            proc.kill()
+            proc.communicate()
+        fcntl.flock(lock, fcntl.LOCK_UN)
 
 
 def run(lua: Path | str, env: dict | None = None, timeout: int = 240, rom: Path | str | None = None,
@@ -67,34 +138,10 @@ def run(lua: Path | str, env: dict | None = None, timeout: int = 240, rom: Path 
     so switches only apply to this run."""
     mesen = exe()
     rom = Path(rom or os.environ.get("SOE_ROM") or DEFAULT_ROM)
-    lock_path = mesen.with_name("mesen.lock")
-    with open(lock_path, "a+b") as lock:
-        while True:                       # blocking wait, one Mesen per machine
-            try:
-                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-                break
-            except OSError:
-                time.sleep(0.5)
-        k32, job = _memory_job()
-        try:
-            cmd = [str(mesen), "--testRunner", "--noAudio", *(args or []), str(rom), str(lua)]
-            proc = subprocess.Popen(cmd, env=dict(os.environ, **(env or {})), stdout=subprocess.PIPE,
-                                    stderr=subprocess.PIPE,
-                                    creationflags=subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS)
-            if not k32.AssignProcessToJobObject(ctypes.c_void_p(job), ctypes.c_void_p(int(proc._handle))):
-                proc.kill()
-                raise OSError(ctypes.get_last_error(), "could not put Mesen into the memory job")
-            try:
-                out, err = proc.communicate(timeout=timeout)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.communicate()
-                raise
-            return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
-        finally:
-            k32.CloseHandle(ctypes.c_void_p(job))
-            lock.seek(0)
-            msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+    cmd = [str(mesen), "--testRunner", "--noAudio", *(args or []), str(rom), str(lua)]
+    start = _run_windows if sys.platform == "win32" else _run_posix
+    with open(mesen.with_name("mesen.lock"), "a+b") as lock:
+        return start(cmd, dict(os.environ, **(env or {})), timeout, lock)
 
 
 if __name__ == "__main__":

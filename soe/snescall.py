@@ -108,6 +108,7 @@ import os
 import shutil
 from pathlib import Path
 
+from soe.mesen import exe as mesen_exe
 from soe.mesen import run as run_mesen
 
 # --- paths --------------------------------------------------------------------
@@ -132,13 +133,6 @@ def snes_color(v: int) -> tuple[int, int, int]:
     return (r << 3 | r >> 2, g << 3 | g >> 2, b << 3 | b >> 2)
 
 
-def _mesen_path() -> Path:
-    exe = os.environ.get("MESEN")
-    if not exe:
-        raise RuntimeError("MESEN is not set: set it to the path of the Mesen2 executable")
-    return Path(exe)
-
-
 def map_dir(mapid: int) -> Path:
     return _DUMP_ROOT / f"map_{mapid:04d}"
 
@@ -160,7 +154,7 @@ def load_map_state(mapid: int, *, wait: int = 180, force: bool = False,
         return _read_info(info_path)
     if not _ROM.exists():
         raise FileNotFoundError(_ROM)
-    mesen = _mesen_path()
+    mesen = mesen_exe()
     if not mesen.exists():
         raise FileNotFoundError(mesen)
     d.mkdir(parents=True, exist_ok=True)

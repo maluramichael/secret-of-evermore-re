@@ -104,6 +104,7 @@ import json
 import os
 from pathlib import Path
 
+from soe.mesen import exe as mesen_exe
 from soe.mesen import run as run_mesen
 
 from .snescall import snes_color
@@ -132,17 +133,8 @@ def _read_info(path: Path) -> dict:
     return out
 
 
-def _mesen_path() -> Path:
-    """Mesen2 executable from the MESEN environment variable."""
-    exe = os.environ.get("MESEN")
-    if not exe:
-        raise RuntimeError("MESEN is not set: point it at the Mesen2 executable "
-                           "(e.g. export MESEN=/path/to/Mesen)")
-    return Path(exe)
-
-
 def _run_capture(mapid: int, frames: int, wait: int, timeout: int) -> None:
-    _MESEN = _mesen_path()
+    _MESEN = mesen_exe()
     for p in (_ROM, _MESEN, _LUA):
         if not p.exists():
             raise FileNotFoundError(p)

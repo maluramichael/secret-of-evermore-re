@@ -188,7 +188,7 @@ def collect(out: Path, fresh: bool) -> list[dict]:
 
 def run(until: str | None = None, resume: str | None = None, shots: int = 0, wram: int = 0,
         sram: Path | None = None, out: Path | None = None, timeout: int = 1800, watch: str = "") -> dict:
-    out = Path(out or default_out())
+    out = Path(out or default_out()).resolve()  # the Lua script needs an absolute path
     out.mkdir(parents=True, exist_ok=True)
     for p in out.iterdir():          # leftovers of an aborted run
         if p.is_file() and ("__" in p.name or p.name.startswith("trace_f")

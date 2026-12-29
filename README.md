@@ -52,6 +52,7 @@ uv run python -m soe                 # extract all domains to assets/
 uv run python -m soe text fonts      # selected domains only
 uv run python -m soe.mapdata 56      # collision grid and triggers for map 56
 uv run python -m soe.script          # walk the event scripts of all maps (self-check)
+uv run python -m unittest discover -s tests   # tests that need neither ROM nor emulator
 uv run python tools/romdecode.py "Secret of Evermore (Europe).sfc"   # header check
 ```
 

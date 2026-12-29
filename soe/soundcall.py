@@ -68,6 +68,7 @@ import struct
 import wave
 from pathlib import Path
 
+from soe.mesen import exe as mesen_exe
 from soe.mesen import run as run_mesen
 
 _ROOT = Path(__file__).resolve().parent.parent
@@ -140,14 +141,6 @@ def validate_spc(data: bytes) -> dict:
 
 # --- emulator run -------------------------------------------------------------
 
-def _mesen_path() -> Path:
-    exe = os.environ.get("MESEN")
-    if not exe:
-        raise RuntimeError("MESEN is not set: point it at the Mesen2 executable "
-                           "(e.g. export MESEN=/path/to/Mesen)")
-    return Path(exe)
-
-
 def dump_dir(mapid: int) -> Path:
     return _DUMP_ROOT / f"area_{mapid:04d}"
 
@@ -164,7 +157,7 @@ def rip_area(mapid: int, *, wait: int = 240, force: bool = False,
     info_path = d / "info.txt"
     if info_path.exists() and not force:
         return _read_info(info_path)
-    mesen = _mesen_path()
+    mesen = mesen_exe()
     for p in (_ROM, mesen, _LUA):
         if not p.exists():
             raise FileNotFoundError(p)
