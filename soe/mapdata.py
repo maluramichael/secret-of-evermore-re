@@ -32,7 +32,7 @@ direction-dependent in game, sub-cell resolution is an open item, see below).
 ## Trigger zones / exits
 
 They come from the map header (`soe.maps.read_map`): rectangular zones
-[x1 y1 x2 y2] plus a script pointer. The actual warp destination is in the
+(x1 y1 x2 y2) plus a script pointer. The actual warp destination is in the
 script bytecode (`soe.script`); the zones are taken over unchanged together
 with the script pointer so that a later step can resolve the destinations.
 

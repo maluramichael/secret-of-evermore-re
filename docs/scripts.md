@@ -30,7 +30,7 @@ them against the Europe ROM.
 
 ## Locating scripts
 
-Map trigger zones (see [maps.md](maps.md)) are 6 bytes: `[x1][y1][x2][y2][scriptid:u16]`.
+Map trigger zones (see [maps.md](maps.md)) are 6 bytes: `[y1][x1][y2][x2][scriptid:u16]`.
 The last two bytes are a script id, a byte offset into a pointer table, not a pointer.
 
 ```

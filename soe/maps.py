@@ -35,8 +35,9 @@ correct.
     +0x11+n      btrig entries   6 B each, btrig_len/6 of them
 
 A 6-byte trigger entry is a rectangular trigger zone:
-`[x1][y1][x2][y2][script_ptr_lo][script_ptr_hi]`. x/y are tile coordinates
-(observed ~0x17..0x67), the pointer points into a script bytecode region
+`[y1][x1][y2][x2][script_ptr_lo][script_ptr_hi]` ($8FAC7F compares the cell
+with y first). x/y are tile coordinates plus the map's offset in header bytes
+0 and 1 (observed ~0x17..0x67), the pointer points into a script bytecode region
 (3 B per script). The actual target map index of an exit/warp is IN the script
 bytecode, not in the trigger entry -> exit targets need a script interpreter
 (not handled here, left open instead of guessed).
@@ -113,14 +114,14 @@ def list_maps(rom: Rom) -> list[dict]:
 
 
 def _triggers(data: bytes, base: int, length: int) -> list[dict]:
-    """6-byte trigger zones: [x1 y1 x2 y2 script_ptr:2]."""
+    """6-byte trigger zones: [y1 x1 y2 x2 script_ptr:2]."""
     out = []
     for k in range(length // 6):
         e = data[base + k * 6: base + k * 6 + 6]
         if len(e) < 6:
             break
         out.append({
-            "x1": e[0], "y1": e[1], "x2": e[2], "y2": e[3],
+            "x1": e[1], "y1": e[0], "x2": e[3], "y2": e[2],
             "script_ptr": f"0x{e[4] | e[5] << 8:04X}",
         })
     return out

@@ -113,7 +113,7 @@ After the event trigger entries:
 ```
 
 A trigger entry is a rectangle plus a script reference:
-`[x1][y1][x2][y2][scriptid:u16]`, coordinates in cells. The scriptid resolution is in
+`[y1][x1][y2][x2][scriptid:u16]`, coordinates in cells, y first ([movement.md](movement.md)). The scriptid resolution is in
 [scripts.md](scripts.md). `soe/maps.py::read_map` parses both sections.
 
 ### Compressed blob
