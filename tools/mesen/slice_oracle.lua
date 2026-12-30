@@ -41,6 +41,7 @@ local LOAD    = os.getenv("SOE_LOAD") == "1"   -- with SOE_SRAM: from the title 
 local DOG     = os.getenv("SOE_DOG") == "1"    -- resumed on the Player Status page: R to the dog's page and back, then stop
 local ACTION  = os.getenv("SOE_ACTION") == "1"  -- resumed on the Player Status page: ring to Action, open its page, then stop
 local STEREO  = os.getenv("SOE_STEREO") == "1"  -- resumed on the Player Status page: ring to Control Prefs, SELECT twice (Mono, Stereo), then stop
+local DEMO    = os.getenv("SOE_DEMO") or ""   -- "1": no START on the title, the demo and back to the title, then stop; "start": START in the demo
 local SHOTS   = tonumber(os.getenv("SOE_TRACE_SHOTS") or "0") or 0
 local TWRAM   = tonumber(os.getenv("SOE_TRACE_WRAM") or "0") or 0
 local MAXF    = tonumber(os.getenv("SOE_MAXFRAMES") or "200000")
@@ -810,6 +811,42 @@ wait("copyright_out", function() return scr() == 0x93E6EC or scr() == 0x93E6ED e
 cp("titel-copyright-weg", "script $93E6EC: copyright lines fade")
 wait("press_start", function() return scr() == 0x93E753 end, 600)
 cp("titel-press-start", "script $93E753: waiting for START")
+if DEMO ~= "" then
+  -- Nobody presses START: the title script goes dark on its own and the demo plays (maps 24, 10, 25, 26, 16, 84, a page
+  -- of names after all but 25), then a soft reset leads back to the logo and the title.
+  local function lit(m, page) return map() == m and (T.tm == 4) == page and not blank() and bright() == 15 end
+  local function scene(name, m, frames, note)
+    wait(name, function() return lit(m, false) end, 3000)
+    idle(frames)
+    cp(name, note)
+  end
+  local function names(name, m, note)
+    wait(name, function() return lit(m, true) end, 3000)
+    cp(name, note)
+  end
+  scene("demo-start", 24, 0, "map 24, first picture at full brightness, song 37")
+  names("demo-names-1", 24, "Executive producer, producers")
+  scene("demo-map-10", 10, 100, "map 10, 100 frames after full brightness")
+  if DEMO == "start" then                            -- START in the middle of the demo: the name entry (empty SRAM)
+    hold({ "start" }, 2)
+    wait("demo-left", function() return not blank() and T.bgmode == 4 and bright() == 15 end, 600)
+    cp("demo-left", "START in the demo: name entry")
+  else
+    names("demo-names-2", 10, "Programmers")
+    scene("demo-map-25", 25, 40, "map 25, 40 frames after full brightness, no names after it")
+    scene("demo-map-26", 26, 100, "map 26, 100 frames after full brightness")
+    names("demo-names-3", 26, "Artists")
+    scene("demo-map-16", 16, 100, "map 16, 100 frames after full brightness")
+    names("demo-names-4", 16, "Composer")
+    scene("demo-map-84", 84, 100, "map 84, 100 frames after full brightness")
+    names("demo-end", 84, "Associate producer, quality assurance: the last page, then the soft reset")
+    wait("demo-logo", function() return map() == 0 and T.bgmode & 7 == 1 and not blank() and bright() == 15 end, 600)
+    cp("demo-logo", "after the soft reset: first visible frame of the logo")
+    wait("demo-title", function() return lit(97, false) end, 600)
+    cp("demo-title", "the title is back: map 97 at full brightness, the pan runs")
+  end
+  STEPS[#STEPS + 1] = { k = "do", fn = function() finish("done", 0) end }
+end
 idle(30)
 hold({"start"}, 2)
 wait("title_out_mid", function() return bright() <= 8 end, 100)

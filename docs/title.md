@@ -397,16 +397,25 @@ title text (map object 0 to state 13), moves the camera to (512, 0) at 16 pixels
 and ends; later it tests `$495` only after the copyright, so a press during the lightning or the copyright takes
 effect there. Verified tick for tick for a press at frame 700 (re-evermore `tests/test_script.cpp`).
 
-Without input "Press START" stays until about frame 2596 and then fades out on its own (what follows
-was not recorded).
+Without input "Press START" stays until frame 2600 and then fades out on its own; the demo follows, see
+"Demo" below.
 
 With an empty SRAM the game skips the title menu and goes straight to the name entry; the menu with
 "load" needs a valid save (step S3). On a cold boot the SRAM file of Mesen only holds the byte
 `$306000 = 1` that the boot code writes (`$808B8A`).
 
+## Demo
+
+Without START the title script sets flag `$49A` (`$93E753`). `$808BED` then skips the name entry and starts a new game on
+map 49, whose enter script calls `$93D35B`. The demo is made of scripts, not of recorded buttons: maps 24, 10, 25, 26, 16
+and 84 have a branch for flag `$49A` in their enter scripts, `$93D381` (`CALL_SUB $59`) counts the scenes in `$2439`, shows
+the names (texts 418 to 433) and changes the map. After the last page opcode `$AB` does a soft reset. START leaves the demo
+for the name entry or the load menu. `SOE_DEMO=1` with `python -m soe.slice` records it. Details with frames: re-evermore
+`docs/slice/eingaben.md`.
+
 ## Open
 
 - The last pass of the no-input run (frames 2614-2617): `CALL_ABS24b $23ED` sets flag `$497` and runs `UPD_LAYERS`
   (layer registers from `$0F82-$0F85`, the HUD), sent through the BG queue over three lag frames; CGRAM 8-15 at 2620,
-  `$8F` at 2621. After it the game loads map 49 and plays an attract sequence (maps 24, 10, 25, ...).
+  `$8F` at 2621. After it the game loads map 49 and starts the demo.
 - The soft-reset path (`$80B5B1`, sound through `$8C84F1`) was read in the code but not run.

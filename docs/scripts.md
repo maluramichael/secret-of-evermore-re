@@ -403,6 +403,7 @@ alone cannot reproduce it (title.md, "Lightning and random numbers").
 | `$30`/`$31`/`$33` | | sound effect / music (byte) |
 | `$5C` SET_OBJ_STATE | `$8CE1CC` | map object X = expr1 to target expr2 (`$90A372`); immediate with bit 15 or a forced-blank screen |
 | `$83` UPD_LAYERS | `$8CE648` | TM/TS/CGADSUB/CGWSEL from `$0F82-$0F85`; `$0B29` = flag `$497` |
+| `$AB` | `$8CECB2` | soft reset (`JML $8084C9`), the end of the demo; no arguments, nothing after it runs |
 | `$2A`, `$43`, `$78`, `$97`, `$9B`, `$B5`, `$BA`, `$C0` | | entities, colour fade (`$97`), lightning (`$B5`); all continue (carry set) in the title script |
 
 ### Opcodes of the intro (maps 49, 2, 50)
