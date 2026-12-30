@@ -41,7 +41,7 @@ local LOAD    = os.getenv("SOE_LOAD") == "1"   -- with SOE_SRAM: from the title 
 local DOG     = os.getenv("SOE_DOG") == "1"    -- resumed on the Player Status page: R to the dog's page and back, then stop
 local ACTION  = os.getenv("SOE_ACTION") == "1"  -- resumed on the Player Status page: ring to Action, open its page, then stop
 local STEREO  = os.getenv("SOE_STEREO") == "1"  -- resumed on the Player Status page: ring to Control Prefs, SELECT twice (Mono, Stereo), then stop
-local FLASH   = os.getenv("SOE_FLASH") == "1"   -- the lesson leaves Flash in the ring (no second B), slice part 6 follows part 5
+local FLASH   = os.getenv("SOE_FLASH") == "1"   -- the lesson leaves Flash in the ring (no second B), slice parts 6 and 7 follow part 5
 local DEMO    = os.getenv("SOE_DEMO") or ""   -- "1": no START on the title, the demo and back to the title, then stop; "start": START in the demo
 local SHOTS   = tonumber(os.getenv("SOE_TRACE_SHOTS") or "0") or 0
 local TWRAM   = tonumber(os.getenv("SOE_TRACE_WRAM") or "0") or 0
@@ -1804,6 +1804,128 @@ gate("in-right", "left", 23)
 route("lowest-floor", "x", { { 108, 544 }, { 108, 152 }, { 240, 152 }, { 232, 100 } })
 idle(60)
 cp("boss-door", "map 23, in front of the way out to map 24")
+
+-- ==== Slice part 7 (SOE_FLASH=1): Thraxx on map 24, the scene after it, and the other boss of the same map ====
+-- Thraxx is three figures: the arms in slots 0 and 1, the body with the heart in slot 2. B in front of the ribs counts
+-- ($94D0D3), the third time they open for 120 passes and the heart can be hit; after the fourth time they stay open.
+-- Script variables: $2834 bit 2 the stamp was the last attack, +$1F openings, +$29 larvae, +$2D hits on the ribs.
+local function flag(n) return rd(0x2258 + (n >> 3)) & (1 << (n & 7)) ~= 0 end
+local function var(n) return rd16(0x2834 + n) end
+local function lit() return bright() == 15 and not blank() end
+local function control() return lit() and rd16(0x2F28) == 0 end
+-- Every poke of this part goes to pokes.csv, death_probe.py of re-evermore repeats them from there.
+local pokes = nil
+local function poke(a, v)
+  if not pokes then pokes = io.open(OUT .. "pokes.csv", "w"); pokes:write("frame,address,value\n") end
+  pokes:write(string.format("%d,%04X,%04X\n", frame, a, v))
+  pokes:flush()
+  emu.write16(a, v, WR)
+end
+-- Boy and dog stay alive: HP and maximum HP 999, again when one of them has less than 300 left (a new level works both
+-- out anew). Attack, defence and the HP of the enemies are left alone.
+local HEALTH = { 0x0A35, 0x4EB3, 0x0A7F, 0x4F61 }
+local function healthy() for _, a in ipairs(HEALTH) do poke(a, 999) end end
+local function careful() if rd16(0x4EB3) < 300 or rd16(0x4F61) < 300 then healthy() end end
+-- Buttons of the fight: hold the place (tx, ty), swing with a full weapon at larvae in reach and what they leave behind,
+-- and at the ribs or the heart from the place in front of them.
+local function brawl(tx, ty)
+  local last, lx, ly, still, side, left = -1000, 0, 0, 0, nil, 0
+  return function()
+    careful()
+    local x, y, since = rd16(0x4EA3), rd16(0x4EA5), frame - last
+    if since < 3 then return { "b" } end
+    if since < 20 then return {} end
+    if since >= 60 then
+      for n = 3, 29 do
+        local st = 0x3DE5 + n * 0x8E
+        local hp, dx, dy = ehp(n), ex(n) - x, ey(n) - y
+        if rd16(st + 0x10) & 0x300 ~= 0 and (hp > 0 or rd16(st + 0x68) & 0x40 ~= 0) and hp < 1000 then
+          local face
+          if math.abs(dy) <= 12 and math.abs(dx) <= 28 then face = dx > 0 and "right" or "left"
+          elseif math.abs(dx) <= 12 and math.abs(dy) <= 28 then face = dy > 0 and "down" or "up" end
+          if face then last = frame; return { face, "b" } end
+        end
+      end
+      if ty < 200 and y <= 214 and math.abs(x - tx) <= 8 then last = frame; return { "up", "b" } end
+    end
+    if left > 0 then left = left - 1; return { side } end
+    still = (x == lx and y == ly) and still + 1 or 0
+    lx, ly = x, y
+    local d
+    if x < tx - 3 then d = "right" elseif x > tx + 3 then d = "left"
+    elseif y > ty + 2 then d = "up" elseif y < ty - 2 then d = "down" end
+    if not d then return {} end
+    if still > 12 and y > 220 then                -- a larva or the dog in the way
+      still, left = 0, 14
+      side = (frame // 7) % 2 == 0 and "left" or "right"
+      return { side }
+    end
+    return { d }
+  end
+end
+wait("to-thraxx", function() return map() == 24 end, 600, { "up" })
+wait("to-thraxx lit", stable(lit, 30), 900)
+cp("thraxx-entry", "map 24 from the south")
+STEPS[#STEPS + 1] = { k = "do", fn = healthy }
+walkTo("thraxx-start", 192, 300, "x", 900)
+wait("thraxx-begins", function() return flag(0x43) end, 1500)
+cp("thraxx-fight", "the scene at the start is over, the player has control")
+local fight = brawl(192, 150)
+local function strikes(n) return stable(function() return rd16(0x3DE5 + n * 0x8E + 0x78) == 7 end, 8) end   -- attack
+wait("thraxx-breeds", stable(function() return var(0x29) >= 4 end, 8), 1500, fight)
+cp("thraxx-larvae", "Thraxx has made larvae, four at a time")
+wait("thraxx-left", strikes(0), 1500, fight)
+cp("thraxx-left-arm", "the arm on the left strikes")
+wait("thraxx-right", strikes(1), 1500, fight)
+cp("thraxx-right-arm", "the arm on the right strikes")
+wait("thraxx-ribs", function() return ehp(2) <= 588 end, 1500, fight)            -- 3, 4 and 5 off its 600 HP
+idle(4)
+cp("thraxx-open", "third hit on the ribs, the heart is bare")
+wait("thraxx-thrown", function() return var(0x09) >= 3 and var(0x09) < 6 end, 1500, fight)
+cp("thraxx-throw", "after a hit on the heart Thraxx throws the boy back")
+wait("thraxx-stamps", stable(function() return rd(0x2834) & 4 ~= 0 end, 12), 3000, fight)
+cp("thraxx-stamp", "Thraxx stamps, 5 HP for boy and dog")
+wait("thraxx-rains", stable(function() return rd(0x2834) & 4 == 0 end, 45), 3000, fight)
+cp("thraxx-rain", "spell $00, Acid Rain")
+wait("thraxx-kill", function() return ehp(2) == 0 end, 12000, fight)
+cp("thraxx-dead", "the last hit on the heart, the body has 0 HP")
+wait("thraxx-bursts", function() return var(0x47) ~= 0 end, 2000)
+idle(30)
+cp("thraxx-burst", "the explosions before Thraxx is gone")
+wait("thraxx-claw", function() return song() == 61 end, 2000)
+idle(120)
+cp("thraxx-claw", "Received a Spider's Claw")
+wait("thraxx-control", stable(control, 30), 3000)
+cp("thraxx-over", "the scene after the fight is over, the player has control")
+walkTo("cocoon", 184, 166, "x", 600, 4)
+hold({ "up" }, 3)
+hold({ "b" }, 2)
+wait("cocoon-opens", function() return rd16(0x2F28) ~= 0 end, 60)
+press("strong-heart", { "b" }, stable(control, 60), 8000, 2, 60)
+cp("strong-heart", "Strong Heart is freed and gone, his gift is taken")
+-- The other boss (character records of the figures $84 to $86) stands here late in the game, when flag $423 is set. One
+-- poke of that flag on map 23 brings it now.
+walkTo("leave-24", 184, 400, "x", 900)
+wait("leave-24 door", function() return map() == 23 end, 900, { "down" })
+wait("leave-24 lit", stable(lit, 60), 900)
+STEPS[#STEPS + 1] = { k = "do", fn = function() poke(0x22DC, rd16(0x22DC) | 8) end }
+wait("to-second", function() return map() == 24 end, 900, { "up" })
+wait("to-second lit", stable(lit, 30), 900)
+cp("second-entry", "map 24 again with flag $423")
+STEPS[#STEPS + 1] = { k = "do", fn = healthy }
+walkTo("second-start", 192, 300, "x", 900)
+wait("second-begins", function() return flag(0x487) end, 1500)
+cp("second-fight", "the player has control")
+local stand = brawl(184, 330)
+-- its attacks go round: bit 2 of $2834 spell $28, bit 3 spell $02, bit 4 a lightning ($94CF8E)
+wait("second-28", stable(function() return rd(0x2834) & 8 ~= 0 end, 60), 4000, stand)
+cp("second-spell-28", "spell $28")
+wait("second-02", stable(function() return rd(0x2834) & 16 ~= 0 end, 60), 4000, stand)
+cp("second-spell-02", "spell $02")
+wait("second-lightning", stable(function() return rd(0x2834) & 28 == 4 end, 20), 4000, stand)
+cp("second-lightning", "the lightning drawn by script command $B5")
+wait("second-end", stable(function() return true end, 500), 1000, stand)
+cp("second-over", "the lightning is over")
 end
 
 -- exploration (temporary steps for trying out a route go here)
