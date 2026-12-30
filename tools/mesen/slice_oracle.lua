@@ -1555,6 +1555,68 @@ wait("item-healed", function() return rd16(0x4EB3) == 30 end, 300)
 idle(60)
 cp("item-used", "30 of 30 HP, the healing number under the boy")
 
+-- ==== Slice part 5: east of the village: map 91 with enemies that come back (script command $C2), on to map 89 ====
+wait("village-again", function() return map() == 37 end, 900, { "up" })
+free("village-again free")
+route("to-east", "y", { { 712, 806 }, { 976, 806 } })
+wait("east-gate", function() return map() == 91 end, 600, { "right" })
+free("east-gate free")
+cp("east", "map 91 from the west")
+-- Melee against the monster slot slotOf() names: line up on one axis within `reach` pixels, face it, swing (B) every
+-- `every` frames.
+local function melee(slotOf, reach, every)
+  local last = -1000
+  return function()
+    local n = slotOf()
+    local dx, dy = ex(n) - rd16(0x4EA3), ey(n) - rd16(0x4EA5)
+    local adx, ady = math.abs(dx), math.abs(dy)
+    local face
+    if ady <= 8 and adx <= reach then face = dx > 0 and "right" or "left"
+    elseif adx <= 8 and ady <= reach then face = dy > 0 and "down" or "up" end
+    if face then
+      if frame - last >= every then last = frame end
+      return frame - last < 3 and { face, "b" } or {}
+    end
+    if ady <= 8 then return { dx > 0 and "right" or "left" } end
+    if adx <= 8 then return { dy > 0 and "down" or "up" } end
+    if adx < ady then return { dx > 0 and "right" or "left" } end
+    return { dy > 0 and "down" or "up" }
+  end
+end
+-- Spawners of script command $C2: 60 entries of $10 bytes from $5DC3 ($8FDD65). +$08 waiting time, +$0C figures
+-- still to make. A figure made by one keeps the entry's address at +$8C ($8FDE37); out of sight it goes back to it
+-- (+$0C up by one, $8FDEEB) and is made again at once, a defeated one is gone for this visit.
+local function entry(i) return 0x5DC3 + i * 0x10 end
+local function spawned(e)                         -- slot of the living figure of spawner entry e, or nil
+  for n = 0, 29 do
+    if rd16(0x3DE5 + n * 0x8E + 0x8C) == e and ehp(n) > 0 then return n end
+  end
+  return nil
+end
+-- the flower in slot 0 stands in the way into the clearing; the map script places it, no spawner
+local target = 0
+walkTo("flower-1", 120, 440, "x", 300)
+walkTo("flower-2", 120, 480, "y", 300)
+wait("flower-kill", function() return ehp(0) == 0 end, 2000, melee(function() return 0 end, 28, 60))
+route("to-spawner", "x", { { 152, 488 }, { 152, 568 }, { 232, 568 } })
+STEPS[#STEPS + 1] = { k = "do", fn = function() target = spawned(entry(6)) end }
+wait("spawner-kill", function() return ehp(target) == 0 end, 3000, melee(function() return target end, 28, 60))
+idle(60)
+cp("east-kill", "the figure of spawner 6 defeated")
+
+-- away until the figure of spawner 1 is out of sight and back with it, then back until it is made again
+route("away", "y", { { 152, 568 }, { 152, 488 }, { 216, 488 }, { 216, 440 }, { 408, 440 }, { 408, 456 }, { 600, 456 } })
+wait("east-gone", function() return rd16(entry(1) + 0x0C) == 1 end, 600, { "right" })
+idle(30)
+route("back", "x", { { 392, 456 } })
+wait("east-again", function() return spawned(entry(1)) ~= nil end, 600, { "left" })
+idle(30)
+cp("east-back", "the figure of spawner 1 made again, just outside the left edge of the picture")
+route("to-89", "x", { { 408, 456 }, { 696, 456 }, { 696, 248 }, { 848, 248 } })
+wait("east-exit", function() return map() == 89 end, 600, { "right" })
+free("east-exit free")
+cp("east-89", "map 89 from the west")
+
 -- exploration (temporary steps for trying out a route go here)
 
 -- ==== steps end ====
