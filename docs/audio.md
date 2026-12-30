@@ -283,7 +283,7 @@ CPU-side events are frame-timed (when a song or sound effect starts, fades); the
 ### Sequencer
 
 Up to `$88` tracks per song (track list at `[$1EFA]`), each with a pointer (`$8F`/`$A3`+X), a wait counter
-(`$B7`+X), a state (`$0366`+X: 0 off, 2 waiting, 4 reading events) and a priority (`$02B2`+X). Tracks are processed in
+(`$B7`+X), a state (`$0366`+X: 0 off, 2 waiting, 4 reading events, 6 reading slide steps, 8 a slide step sounds) and a priority (`$02B2`+X). Tracks are processed in
 priority order (list `$0107`); the 8 DSP voices are assigned dynamically by priority (`$0E92`), shared with sound
 effects. Event bytes:
 
@@ -291,7 +291,13 @@ effects. Event bytes:
 |---|---|
 | `$80-$BF` | note: pitch = byte - `$60`, next byte = duration in sequencer ticks |
 | `$C0-$DF` | rest of (byte - `$BF`) ticks, releases the note |
-| `$E0-$FF` | command via the table at `$1C51` (`$EF` note with explicit pitch byte, `$F0` track end, `$F2` track volume, `$F3` priority, `$F5` instrument, `$F6` loop start, `$F8`/`$FD`/`$FF` rests of 32/64/0 ticks without release, `$FA` tempo step, `$FB` panning offset; the rest are not traced yet) |
+| `$E0-$FF` | command via the table at `$1C51` (`$EF` note with explicit pitch byte, `$F0` track end, `$F2` track volume, `$F3` priority, `$F5` instrument, `$F6` loop start, `$F8`/`$FD`/`$FF` rests of 32/64/0 ticks without release, `$FA` tempo step, `$FB` panning offset, `$F4`/`$FC` next note without a new attack, `$EB`/`$EC` pitch slide, see below; the rest are not traced yet) |
+
+A pitch slide (`$EC` releases the note first, `$EB` does not) replaces the events by packed steps (`$17E8`, wait at
+`$173B`): the upper half of a byte is a pitch step (1 to 15 mean -7 to +7, in 1/20 semitone), the lower half its length
+in ticks, 0 goes straight on to the next step. Upper half 0 makes it a command: 0 back to the events, 1 wait as long as
+the next byte says, 2 release the note, 3 to 15 a wide step (next byte, signed). None of the songs and sound effects
+plays one.
 
 Pitch is computed in 1/20 semitone: note * 20 - 900 + fine tuning + loop transposition + per-voice offset +
 sample pitch correction; routine `$14BC` turns it into the DSP pitch with a 240-step octave table (`$1510`/`$1600`)
