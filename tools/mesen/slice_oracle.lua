@@ -41,6 +41,7 @@ local LOAD    = os.getenv("SOE_LOAD") == "1"   -- with SOE_SRAM: from the title 
 local DOG     = os.getenv("SOE_DOG") == "1"    -- resumed on the Player Status page: R to the dog's page and back, then stop
 local ACTION  = os.getenv("SOE_ACTION") == "1"  -- resumed on the Player Status page: ring to Action, open its page, then stop
 local STEREO  = os.getenv("SOE_STEREO") == "1"  -- resumed on the Player Status page: ring to Control Prefs, SELECT twice (Mono, Stereo), then stop
+local FLASH   = os.getenv("SOE_FLASH") == "1"   -- the lesson leaves Flash in the ring (no second B), slice part 6 follows part 5
 local DEMO    = os.getenv("SOE_DEMO") or ""   -- "1": no START on the title, the demo and back to the title, then stop; "start": START in the demo
 local SHOTS   = tonumber(os.getenv("SOE_TRACE_SHOTS") or "0") or 0
 local TWRAM   = tonumber(os.getenv("SOE_TRACE_WRAM") or "0") or 0
@@ -744,8 +745,10 @@ end
 -- Walk the boy to (tx, ty) in map pixels: first along `first` ("x" or "y"), then the other axis.
 -- When the position does not change for 6 frames (corner of an obstacle, the dog in the way), it
 -- sidesteps for 10 frames perpendicular to the blocked direction, alternating sides.
+local onTheWay = nil                              -- function that may take over the buttons of a walk, nil: just walk
 local function walkTo(name, tx, ty, first, max, tol)
   tol = tol or 2
+  local other = onTheWay                          -- the steps run later: what counts is the value when they are listed
   local function bx() return rd16(0x4EA3) end
   local function by() return rd16(0x4EA5) end
   local function dir(axis)
@@ -762,6 +765,8 @@ local function walkTo(name, tx, ty, first, max, tol)
   wait(name, function() return dir("x") == nil and dir("y") == nil end, max or 600, function()
     local d = dir(first) or dir(second)
     if not d then return {} end
+    local b = other and other()
+    if b then return b end
     if bx() == lx and by() == ly then still = still + 1 else still = 0 end
     lx, ly = bx(), by()
     if sideLeft > 0 then sideLeft = sideLeft - 1; return { side } end
@@ -1363,7 +1368,7 @@ cp("alchemie-runter", "after Down")
 hold({ "b" }, 2)
 idle(30)
 cp("alchemie-b", "after B")
-hold({ "b" }, 2)
+hold(FLASH and {} or { "b" }, 2)
 idle(30)
 cp("alchemie-b2", "after B again")
 hold({ "start" }, 2)
@@ -1524,7 +1529,8 @@ hold({ "y" }, 2)
 free("shop-bye-2")
 idle(20)
 cp("shop-sell-closed", "Y closes the ring and ends the talk")
-route("shop-leave", "y", { { 362, 524 }, { 400, 552 } })
+-- with Flash in the ring the shopkeeper wanders another way: the boy ends right of the table, not left of it
+route("shop-leave", "y", FLASH and { { 458, 540 }, { 400, 552 } } or { { 362, 524 }, { 400, 552 } })
 door("shop-out", "down", 37)
 cp("shop-left", "map 37, in front of the shop, 15 talons and one Petal")
 -- south into the jungle: a hit for the boy
@@ -1606,16 +1612,199 @@ cp("east-kill", "the figure of spawner 6 defeated")
 
 -- away until the figure of spawner 1 is out of sight and back with it, then back until it is made again
 route("away", "y", { { 152, 568 }, { 152, 488 }, { 216, 488 }, { 216, 440 }, { 408, 440 }, { 408, 456 }, { 600, 456 } })
+if not FLASH then                                 -- with Flash other random numbers, and one recording of this is enough
 wait("east-gone", function() return rd16(entry(1) + 0x0C) == 1 end, 600, { "right" })
 idle(30)
 route("back", "x", { { 392, 456 } })
 wait("east-again", function() return spawned(entry(1)) ~= nil end, 600, { "left" })
 idle(30)
 cp("east-back", "the figure of spawner 1 made again, just outside the left edge of the picture")
-route("to-89", "x", { { 408, 456 }, { 696, 456 }, { 696, 248 }, { 848, 248 } })
+end
+route("to-89", "x", { { FLASH and 600 or 408, 456 }, { 696, 456 }, { 696, 248 }, { 848, 248 } })
 wait("east-exit", function() return map() == 89 end, 600, { "right" })
 free("east-exit free")
 cp("east-89", "map 89 from the west")
+
+-- ==== Slice part 6 (SOE_FLASH=1): the bug mazes: a tar skull defeated on map 103, Flash cast once, on to the boss door ====
+if FLASH then
+-- slot of the living figure with character record `rec` whose place is nearest to (x, y), at most 40 pixels away
+local function figureNear(rec, x, y)
+  local best, slot = 41, nil
+  for n = 0, 29 do
+    if rd16(0x3DE5 + n * 0x8E + 0x60) == rec and ehp(n) > 0 and ehp(n) < 1000 then
+      local d = math.max(math.abs(ex(n) - x), math.abs(ey(n) - y))
+      if d < best then best, slot = d, n end
+    end
+  end
+  return slot
+end
+-- A tar skull never leaves its tar, only its head comes over: wait for it at (x, y), swing every `every` frames.
+local function holdPlace(x, y, face, every)
+  local last = -1000
+  return function()
+    local dx, dy = x - rd16(0x4EA3), y - rd16(0x4EA5)
+    if math.abs(dx) > 3 then return { dx > 0 and "right" or "left" } end
+    if math.abs(dy) > 3 then return { dy > 0 and "down" or "up" } end
+    if frame - last >= every then last = frame end
+    return frame - last < 3 and { face, "b" } or {}
+  end
+end
+local TAR_SKULL = 0xD4D2                          -- character record of enemy type $0A
+local skull = 0
+-- A poke: 30 HP do not last against the enemies here (11 to 15 per hit, a tar skull has 50 HP and the boy still the first
+-- bone). Boy and dog get 250 HP and the same maximum, the boy attack 40 instead of 17. A map change and a new level work
+-- the values out again from the level, so this comes again after them.
+local function strong()
+  STEPS[#STEPS + 1] = { k = "do", fn = function()
+    for _, a in ipairs({ 0x0A35, 0x4EB3, 0x0A7F, 0x4F61 }) do emu.write(a, 250, WR); emu.write(a + 1, 0, WR) end
+    emu.write(0x0A3F, 40, WR)
+  end }
+end
+strong()
+-- Quicksand: the strip around a hole opens it ($949CD8 and its like), the current then pulls for 180 passes and the hole
+-- closes again. So: onto the strip, wait, then straight across; the sand itself takes the boy after 25 passes on it.
+local function sand(name, x, y0, y1)
+  walkTo(name .. "-strip", x, y0, "x", 600)
+  idle(280)
+  walkTo(name .. "-over", x, y1, "y", 300)
+end
+route("to-103", "y", { { 56, 344 }, { 232, 344 } })
+walkTo("to-103-gap", 280, 320, "x", 600)          -- the current at (240, 336) pushes up past the sand
+route("to-103-east", "x", { { 424, 320 }, { 424, 376 } })
+route("to-103-down", "x", { { 456, 376 }, { 456, 416 }, { 496, 416 }, { 496, 572 }, { 416, 572 }, { 416, 616 }, { 336, 616 },
+  { 336, 716 } })
+sand("sand-1", 352, 744, 790)
+walkTo("sand-between", 376, 794, "y", 300)
+sand("sand-2", 376, 808, 872)
+route("to-103-ledge", "x", { { 350, 900 } })
+sand("sand-3", 338, 920, 968)
+route("to-103-south", "y", { { 338, 984 } })
+sand("sand-4", 408, 984, 1032)
+sand("sand-5", 408, 1048, 1096)
+route("to-103-end", "y", { { 408, 1136 }, { 328, 1136 }, { 328, 1224 }, { 400, 1224 } })
+wait("exit-103", function() return map() == 103 end, 600, { "down" })
+free("exit-103 free")
+strong()
+idle(2)
+cp("tar-pits", "map 103 from the north west")
+route("to-skull", "y", { { 120, 340 }, { 150, 400 }, { 150, 424 } })
+STEPS[#STEPS + 1] = { k = "do", fn = function() skull = figureNear(TAR_SKULL, 104, 424) end }
+wait("skull-kill", function() return ehp(skull) == 0 end, 3000, holdPlace(150, 424, "left", 60))
+idle(60)
+cp("skull-defeated", "the tar skull at (104, 424) is dead, the boy has a new level")
+strong()
+-- On the way: swing at an enemy that is in reach whenever the weapon is loaded again. What a maggot leaves behind lies in
+-- the way (0 HP, +$68 bit 6) until B in front of it picks it up.
+local function defend()
+  local last = -1000
+  return function()
+    if frame - last < 3 then return { "b" } end
+    if frame - last < 20 then return {} end
+    if frame - last < 60 then return nil end
+    for n = 0, 29 do
+      local dx, dy = ex(n) - rd16(0x4EA3), ey(n) - rd16(0x4EA5)
+      local st = 0x3DE5 + n * 0x8E
+      local left = ehp(n) == 0 and rd16(st + 0x10) & 0x100 ~= 0 and rd16(st + 0x68) & 0x40 ~= 0
+      if (ehp(n) > 0 and ehp(n) < 1000) or left then
+        local face
+        if math.abs(dy) <= 12 and math.abs(dx) <= 30 then face = dx > 0 and "right" or "left"
+        elseif math.abs(dx) <= 12 and math.abs(dy) <= 30 then face = dy > 0 and "down" or "up" end
+        if face then last = frame; return { face, "b" } end
+      end
+    end
+    return nil
+  end
+end
+onTheWay = defend()
+-- Search the spot in front of the boy for ingredient n ($22FF + n: 0 wax, 4 oil). Flash takes one wax and two oil.
+local function sniff(name, face, n)
+  hold({ face }, 6)
+  press("find " .. name, { "b" }, function() return rd(0x22FF + n) >= (name == "oil-2" and 2 or 1) end, 300, 2, 40)
+  idle(60)
+  free("find " .. name .. " free")
+end
+route("to-wax", "y", { { 152, 344 }, { 176, 344 } })
+sniff("wax", "right", 0)
+cp("wax")
+route("to-oil", "y", { { 176, 344 }, { 152, 352 }, { 152, 464 }, { 120, 464 }, { 120, 544 }, { 88, 544 }, { 88, 592 } })
+sniff("oil", "down", 4)
+cp("oil")
+route("to-oil-2", "x", { { 88, 544 }, { 120, 544 }, { 120, 464 }, { 152, 464 }, { 200, 464 }, { 200, 544 }, { 176, 544 },
+  { 176, 656 }, { 152, 656 }, { 152, 740 }, { 248, 740 }, { 248, 824 }, { 264, 824 }, { 264, 856 }, { 328, 856 } })
+sniff("oil-2", "up", 4)
+cp("oil-2")
+-- Flash at the tar skull at (360, 680) from a place it does not reach
+route("to-cast", "x", { { 264, 856 }, { 264, 824 }, { 248, 824 }, { 248, 740 }, { 264, 728 } })
+idle(60)
+cp("flash-before", "one wax, two oil; a tar skull in view, out of its reach")
+hold({ "y" }, 2)
+idle(60)
+hold({ "down" }, 2)
+idle(60)
+cp("flash-ring", "Down: the alchemy ring, Flash x 1")
+hold({ "b" }, 2)
+idle(80)
+press("target", { "right" }, function() return title() == "Tar Skull" end, 600, 2, 30)
+idle(30)
+cp("flash-target", "B: whom to hit, Right until the pointer is on the tar skull at (360, 680)")
+hold({ "b" }, 2)
+idle(91)
+cp("flash-bright", "the brightest picture of the cast: the white ball at the head of the tar skull")
+idle(309)
+cp("flash-over", "the effect is gone, wax and oil are used up")
+-- on to the hive (map 22) and up to the door of the boss (map 23)
+strong()
+route("to-hive", "x", { { 392, 728 }, { 392, 696 }, { 440, 696 }, { 440, 664 }, { 488, 664 }, { 488, 584 }, { 536, 584 },
+  { 536, 320 }, { 680, 320 }, { 680, 344 }, { 808, 344 }, { 808, 480 }, { 776, 480 }, { 776, 696 }, { 744, 696 },
+  { 744, 792 }, { 712, 792 }, { 712, 992 }, { 744, 992 }, { 744, 1040 }, { 808, 1040 }, { 808, 1080 }, { 976, 1080 },
+  { 976, 970 } })
+wait("exit-22", function() return map() == 22 end, 600, { "up" })
+free("exit-22 free")
+strong()
+idle(2)
+cp("hive", "map 22 from the south")
+-- The bridges of the hive break when the boy comes near them ($94C19C to $94C416, one zone each). This way touches one
+-- zone only, (576, 224) to (640, 240): its bridge breaks behind him.
+route("to-23", "y", { { 400, 1232 }, { 440, 1232 }, { 440, 1136 }, { 590, 1136 }, { 590, 862 }, { 456, 862 }, { 456, 976 },
+  { 392, 976 }, { 392, 760 }, { 232, 760 }, { 232, 624 }, { 120, 624 }, { 120, 472 }, { 608, 472 }, { 608, 250 } })
+wait("bridge", function() return rd16(0x4EA5) <= 218 end, 600, { "up" })
+idle(120)
+free("bridge free")
+route("to-23-north", "y", { { 608, 180 }, { 440, 180 }, { 416, 124 } })
+wait("exit-23", function() return map() == 23 end, 600, { "up" })
+free("exit-23 free")
+strong()
+idle(2)
+cp("hive-2", "map 23 from the south")
+-- The way up from the lower end of map 23 to the boss goes round the hive three times, over the bone bridges outside (map
+-- 103): out at the left of the upper floor, in again on the middle one, across to the right, out, and in on the lowest.
+local function gate(name, btn, to)
+  wait(name, function() return map() == to end, 600, { btn })
+  free(name .. " free")
+  strong()
+  idle(2)
+end
+route("upper-floor", "y", { { 224, 250 }, { 40, 250 } })
+gate("out-left", "left", 103)
+-- stairs at the ends of the bridges move him up or down by themselves: first along x, then the rest
+walkTo("left-rock-1", 640, 424, "x", 600)
+walkTo("left-rock-2", 616, 440, "x", 600)
+walkTo("left-rock-3", 616, 520, "y", 600)
+walkTo("left-rock-4", 700, 496, "x", 600)
+walkTo("left-rock-5", 880, 496, "x", 600)
+gate("in-left", "right", 23)
+route("middle-floor", "x", { { 424, 400 } })
+gate("out-right", "right", 103)
+walkTo("right-rock-1", 1290, 520, "x", 600)
+walkTo("right-rock-2", 1320, 520, "x", 600)
+walkTo("right-rock-3", 1320, 600, "y", 600)
+walkTo("right-rock-4", 1230, 592, "x", 600)
+walkTo("right-rock-5", 1096, 592, "x", 600)
+gate("in-right", "left", 23)
+route("lowest-floor", "x", { { 108, 544 }, { 108, 152 }, { 240, 152 }, { 232, 100 } })
+idle(60)
+cp("boss-door", "map 23, in front of the way out to map 24")
+end
 
 -- exploration (temporary steps for trying out a route go here)
 
