@@ -381,6 +381,19 @@ local function guard(fn)
   end
 end
 
+-- Shop list as "item:price" pairs: item bytes from $0B97 up to one with bit 7, a price word each from $0BC7
+-- (written by the script command SHOP_ADD, $8CE6B6). Empty until the first shop: the memory is all zeros then.
+local function shopList()
+  if rd(0x0B97) == 0 and rd16(0x0BC7) == 0 then return "" end
+  local t = {}
+  for i = 0, 0x2F do
+    local item = rd(0x0B97 + i)
+    if item & 0x80 ~= 0 then break end
+    t[#t + 1] = string.format("%02X:%d", item, rd16(0x0BC7 + 2 * i))
+  end
+  return table.concat(t, " ")
+end
+
 local GAMEVARS = {
   { "map",    function() return rd(0x0ADB) end },             -- current map id
   { "song",   function() return rd(0x0E4D) end },             -- current song id
@@ -398,6 +411,10 @@ local GAMEVARS = {
   { "e3_hp",  function() return rd16(0x3DE5 + 3 * 0x8E + 0x2A) end },  -- the two robots of the first fight
   { "rng",    function() return string.format("%04X%04X%04X%04X", rd16(0x0133), rd16(0x0135), rd16(0x0137), rd16(0x0139)) end },
   { "rng_calls", function() return rngCallsFrame end },      -- calls of the RNG step $80859B in this frame
+  { "pass",   function() return rd16(0x0B19) end },           -- main loop passes; several frames can share one
+  { "money",  function() return rd16(0x0AC6) | (rd(0x0AC8) << 16) end },  -- talons, 24 bits
+  { "ring_request", function() return rd16(0x05A9) end },     -- 2 boy, 4 dog, $8000 a ring has run
+  { "shop",   shopList },
 }
 -- Hits: every frame the HP of the boy (+0x2A of $4E89), the dog ($4F37) and the 30 monster slots
 -- ($3DE5 + n * $8E) is compared with the previous frame; each decrease is a hit, logged with the
@@ -1319,6 +1336,187 @@ idle(20)
 cp("alchemie-verlassen", "back on the map after Start")
 press("unterricht_ende", { "b" }, stable(function() return rd16(0x2F28) == 0 end, 60), 8000, 2, 90)
 cp("unterricht-kontrolle", "the lesson is over, the player has control")
+
+-- ==== Slice part 4: the village: talons from a gourd, the inn, the item shop, one Petal used ====
+local function free(name) wait(name, stable(function() return bright() == 15 and not blank() and rd16(0x2F28) == 0 end, 30), 900) end
+local function door(name, btn, to)
+  wait(name, function() return map() == to end, 600, { btn })
+  free(name .. " free")
+end
+local function route(name, first, points)   -- corners of a way, the legs change the axis
+  for i, p in ipairs(points) do
+    walkTo(name .. "-" .. i, p[1], p[2], first, 600)
+    first = first == "x" and "y" or "x"
+  end
+end
+-- Walks up to a figure that wanders about (ptr: where the map script keeps its address), faces it and taps B until its
+-- script runs. A blocked step is answered with 12 frames across, like walkTo.
+local function talkTo(name, ptr)
+  local lx, ly, still, side, sideLeft, flip = -1, -1, 0, nil, 0, false
+  wait(name, function() return rd16(0x2F28) ~= 0 end, 1500, function()
+    local x, y = rd16(0x4EA3), rd16(0x4EA5)
+    local dx, dy = rd16(rd16(ptr) + 0x1A) - x, rd16(rd16(ptr) + 0x1C) - y
+    local alongX = math.abs(dx) >= math.abs(dy)
+    local far, off = math.abs(alongX and dx or dy), math.abs(alongX and dy or dx)
+    local face = alongX and (dx > 0 and "right" or "left") or (dy > 0 and "down" or "up")
+    if far <= 28 and off <= 8 then return frame % 16 < 2 and { "b" } or (frame % 16 < 8 and { face } or {}) end
+    if x == lx and y == ly then still = still + 1 else still = 0 end
+    lx, ly = x, y
+    if sideLeft > 0 then sideLeft = sideLeft - 1; return { side } end
+    if off > 6 and far <= 28 then face = alongX and (dy > 0 and "down" or "up") or (dx > 0 and "right" or "left") end
+    if still >= 6 then
+      flip = not flip; still = 0; sideLeft = 12
+      side = (face == "left" or face == "right") and (flip and "up" or "down") or (flip and "left" or "right")
+      return { side }
+    end
+    return { face }
+  end)
+end
+route("firehut", "y", { { 152, 848 }, { 128, 848 } })
+door("firehut-out", "down", 37)
+route("to-hut2", "y", { { 552, 718 }, { 722, 718 }, { 722, 590 }, { 680, 590 }, { 680, 578 }, { 642, 578 }, { 642, 546 },
+  { 594, 546 }, { 594, 496 }, { 510, 496 }, { 510, 432 }, { 556, 432 }, { 556, 414 }, { 664, 414 } })
+door("hut2-in", "up", 81)
+walkTo("hut2-gourd-1", 432, 200, "y", 600)
+walkTo("hut2-gourd-2", 432, 136, "y", 600)
+hold({ "up" }, 3)
+hold({ "b" }, 2)
+wait("hut2-talons", function() return rd16(0x0AC6) == 30 end, 120)
+idle(40)
+cp("village-talons", "Found 30 talons, from the right gourd of the hut")
+free("hut2-free")
+-- the inn: purse window, a night for 10 talons, no saving
+route("hut2-leave", "y", { { 432, 200 }, { 400, 264 } })
+door("hut2-out", "down", 37)
+route("to-inn", "y", { { 664, 468 }, { 808, 468 } })
+door("inn-in", "up", 81)
+cp("inn", "map 81, the inn")
+route("inn-keeper", "y", { { 672, 152 }, { 640, 152 } })
+talkTo("inn-talk", 0x2837)
+idle(90)
+cp("inn-welcome", "Hello, friend. Welcome to my inn.")
+press("inn-question", { "b" }, function() return rd16(0x061F) == 2 end, 600, 2, 90)
+idle(110)
+cp("inn-purse-open", "Would you like to rest for 10 talons?, pointer on Sure, purse window with 30")
+hold({ "b" }, 2)
+wait("inn-paid", function() return rd16(0x0AC6) == 20 end, 200)
+idle(20)
+cp("inn-purse-paid", "text box gone, purse window with 20")
+-- the song upload right after CURR_HIDE holds the main loop for about 55 frames with half of the window still on screen
+wait("inn-purse-gone", function() return scr() == 0x95D735 end, 600)
+idle(10)
+cp("inn-purse-closed", "script $95D735: boy and dog in bed, purse window closed")
+wait("inn-rested", function() return scr() == 0x95D79A end, 1500)
+idle(120)
+cp("inn-rested", "I hope you had a good rest.")
+hold({ "b" }, 2)
+idle(150)
+cp("inn-save-question", "Would you like for me to record your progress?")
+hold({ "down" }, 4)
+idle(20)
+hold({ "b" }, 2)
+press("inn-bye", { "b" }, stable(function() return rd16(0x2F28) == 0 end, 60), 900, 2, 90)
+cp("inn-control", "the player has control, not saved")
+route("inn-pot", "y", { { 720, 152 }, { 608, 152 } })
+hold({ "up" }, 3)
+hold({ "b" }, 2)
+idle(60)
+cp("inn-nectar", "Found some Nectar, from the pot at the left")
+free("inn-free")
+-- the item shop: buy a Petal, too poor for a second one, sell the Nectar
+route("inn-leave", "x", { { 672, 152 }, { 672, 264 } })
+door("inn-out", "down", 37)
+route("to-shop", "y", { { 808, 468 }, { 654, 468 }, { 654, 418 }, { 548, 418 }, { 548, 432 }, { 498, 432 }, { 498, 478 },
+  { 430, 478 }, { 430, 466 }, { 334, 466 }, { 334, 500 }, { 264, 508 } })
+door("shop-in", "up", 81)
+cp("shop", "map 81, the item shop")
+idle(100)
+talkTo("shop-talk", 0x2455)
+idle(170)
+cp("shop-welcome", "Hello, traveler. I'm the source for goods in this village.")
+hold({ "b" }, 2)
+idle(150)
+cp("shop-question", "What can I do for you?")
+hold({ "b" }, 2)
+idle(150)
+cp("shop-buy-ring", "buy ring open")
+hold({ "right" }, 2)
+idle(60)
+cp("shop-buy-ring-turned", "after one turn to the right: Pixie Dust, 150")
+hold({ "left" }, 2)
+idle(60)
+hold({ "b" }, 2)
+idle(50)
+cp("shop-buy-marked", "first B on Petals: nothing bought yet, the second B buys")
+hold({ "b" }, 2)
+wait("shop-paid", function() return rd16(0x0AC6) == 5 end, 200)
+idle(60)
+cp("shop-bought", "one Petal for 15, 5 talons left, the ring stays open")
+hold({ "b" }, 2)
+idle(50)
+hold({ "b" }, 2)
+idle(200)
+cp("shop-too-poor", "I'm sorry. You don't have enough talons to purchase that item.")
+hold({ "b" }, 2)
+idle(150)
+cp("shop-buy-ring-again", "the buy ring opens again after the refusal")
+hold({ "y" }, 2)
+free("shop-bye")
+idle(20)
+cp("shop-buy-closed", "Y closes the ring and ends the talk")
+talkTo("shop-talk-2", 0x2455)
+idle(170)
+hold({ "b" }, 2)
+idle(150)
+hold({ "down" }, 4)
+idle(20)
+cp("shop-question-sell", "What can I do for you?, pointer on Sell items")
+hold({ "b" }, 2)
+idle(150)
+cp("shop-sell-ring", "sell ring open")
+hold({ "right" }, 2)
+idle(60)
+cp("shop-sell-ring-turned", "after one turn to the right: Nectar, 10")
+hold({ "b" }, 2)
+idle(50)
+hold({ "b" }, 2)
+wait("shop-sold", function() return rd16(0x0AC6) == 15 end, 200)
+idle(60)
+cp("shop-sold", "the Nectar for 10, 15 talons, only the Petal left in the ring")
+hold({ "y" }, 2)
+free("shop-bye-2")
+idle(20)
+cp("shop-sell-closed", "Y closes the ring and ends the talk")
+route("shop-leave", "y", { { 362, 524 }, { 400, 552 } })
+door("shop-out", "down", 37)
+cp("shop-left", "map 37, in front of the shop, 15 talons and one Petal")
+-- south into the jungle: a hit for the boy
+route("to-jungle", "x", { { 334, 508 }, { 334, 466 }, { 434, 466 }, { 434, 500 }, { 598, 500 }, { 598, 546 }, { 642, 546 },
+  { 642, 578 }, { 680, 578 }, { 680, 590 }, { 712, 590 }, { 712, 880 } })
+door("jungle-in", "down", 56)
+cp("jungle", "map 56 from the north")
+route("jungle-way", "y", { { 786, 198 }, { 860, 198 }, { 860, 268 } })
+wait("jungle-hit", function() return rd16(0x4EB3) < 30 end, 900, { "left" })   -- into the plant until it bites
+idle(100)
+cp("jungle-hit", "the plant has bitten the boy, 21 of 30 HP, the dog has killed it")
+-- the item ring: one Petal for the boy
+route("jungle-back", "x", { { 860, 268 }, { 860, 198 }, { 786, 198 }, { 786, 150 } })
+idle(30)
+hold({ "y" }, 2)
+idle(60)
+cp("item-ring-weapon", "Y: the ring opens on the weapons, Bone Crusher")
+hold({ "down" }, 2)
+idle(60)
+cp("item-ring", "Down: ring open on items, Petals x1")
+hold({ "b" }, 2)
+idle(80)
+cp("item-target", "B: whom to give it to, pointer on the boy")
+hold({ "b" }, 2)
+idle(120)
+cp("item-effect", "the Petal at work: the boy blue, a ring around him")
+wait("item-healed", function() return rd16(0x4EB3) == 30 end, 300)
+idle(60)
+cp("item-used", "30 of 30 HP, the healing number under the boy")
 
 -- exploration (temporary steps for trying out a route go here)
 
